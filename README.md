@@ -45,7 +45,7 @@ Unifideck for managing games from non-Steam stores in Gamescope (the OptiScaler 
 [![Review and tutorial -Spanish-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
 <details>
-<summary><b>Notes on v0.412:</b></summary>
+<summary><b>Notes on v0.351:</b></summary>
    
 Added the OptiScaler Injector module, based on [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen), which injects OptiScaler into Steam games, Non-Steam games, and games installed via Unifideck. It detects games built with Unreal Engine to patch them properly.
 
@@ -210,7 +210,7 @@ Unifideck para la gestión de juegos de tiendas ajenas a Steam en el Gamescope (
 [![Review y tutorial -Español-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
 <details>
-<summary><b>Notas sobre la v0.412:</b></summary>
+<summary><b>Notas sobre la v0.351:</b></summary>
    
 Se añadió el módulo Otptiscaler Injector, basado en [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen) que inyecta optiscaler en juegos de Steam, juegos No Steam y juegos instalados por Unifideck. Detecta juegos desarrollados con Unreal Engine para parcharlos correctamente. 
 
