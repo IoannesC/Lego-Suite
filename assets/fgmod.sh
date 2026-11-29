@@ -94,6 +94,11 @@ fi
 [[ ! -d "$exe_folder_path" ]] && error_exit " Could not resolve game directory!"
 [[ ! -w "$exe_folder_path" ]] && error_exit " No write permission to the game folder!"
 
+if [[ "$dll_name" == "dxgi.dll" && ( -f "$exe_folder_path/RDR2.exe" || -f "$exe_folder_path/rdr2.exe" ) ]]; then
+  dll_name="winmm.dll"
+  logger -t fgmod "Auto-selected winmm.dll for Red Dead Redemption 2"
+fi
+
 logger -t fgmod "Target directory: $exe_folder_path"
 logger -t fgmod "Using DLL name: $dll_name"
 logger -t fgmod "Preserve INI: $preserve_ini"
@@ -166,7 +171,7 @@ PY
     fi
   fi
 
-  echo "rdna23-int8"
+  echo "fsr412-int8-lite"
 }
 
 selected_fsr4_variant="$(resolve_fsr4_variant)"
@@ -174,28 +179,69 @@ variant_dir=""
 variant_extra_files=()
 variant_ini_overrides=()
 case "$selected_fsr4_variant" in
+  fsr412-int8-lite)
+    variant_dir="$fgmod_path/fsr4-412-int8-lite"
+    fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=3")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
+    ;;
   rdna4-native)
     variant_dir="$fgmod_path/fsr4-rdna4"
     fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=auto")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
+    ;;
+  fsr412-int8-full)
+    variant_dir="$fgmod_path/fsr4-412-int8-full"
+    fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=1")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
+    ;;
+  fsr412-int8-rdna2)
+    variant_dir="$fgmod_path/fsr4-412-int8-rdna2"
+    fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=2")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
     ;;
   rdna34-official-411)
     variant_dir="$fgmod_path/fsr4-rdna3-4-official-411"
     fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
     variant_extra_files+=("amdxcffx64.dll")
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=auto")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
     ;;
   rdna2-valve-411-pre10)
     variant_dir="$fgmod_path/fsr4-rdna2-valve-411-pre10"
     fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
     variant_extra_files+=("amdxcffx64.dll" "amdxc64.dll")
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=auto")
     variant_ini_overrides+=("FSR.Fsr4ForceModel=2")
     variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=true")
     ;;
-  *)
-    selected_fsr4_variant="rdna23-int8"
+  rdna23-int8)
     variant_dir="$fgmod_path/fsr4-rdna2-3"
     fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=auto")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
+    ;;
+  *)
+    selected_fsr4_variant="fsr412-int8-lite"
+    variant_dir="$fgmod_path/fsr4-412-int8-lite"
+    fsr4_upscaler_src="$variant_dir/amd_fidelityfx_upscaler_dx12.dll"
+    variant_ini_overrides+=("FSR.Fsr4ForceEnableInt8=3")
+    variant_ini_overrides+=("FSR.Fsr4ForceModel=auto")
+    variant_ini_overrides+=("Plugins.LoadCustomAmdxc64OnRdna2=false")
     ;;
 esac
+if [[ ! -f "$fsr4_upscaler_src" && "$selected_fsr4_variant" != "rdna23-int8" && -f "$fgmod_path/fsr4-rdna4/amd_fidelityfx_upscaler_dx12.dll" ]]; then
+  fsr4_upscaler_src="$fgmod_path/fsr4-rdna4/amd_fidelityfx_upscaler_dx12.dll"
+fi
 [[ -f "$fsr4_upscaler_src" ]] || fsr4_upscaler_src="$fgmod_path/amd_fidelityfx_upscaler_dx12.dll"
 logger -t fgmod "Using FSR4 variant: $selected_fsr4_variant (source: $fsr4_upscaler_src)"
 
@@ -207,6 +253,9 @@ is_managed_support_file() {
   if [[ "$filename" == "amd_fidelityfx_upscaler_dx12.dll" ]]; then
     for candidate in \
       "$fgmod_path/amd_fidelityfx_upscaler_dx12.dll" \
+      "$fgmod_path/fsr4-412-int8-lite/amd_fidelityfx_upscaler_dx12.dll" \
+      "$fgmod_path/fsr4-412-int8-full/amd_fidelityfx_upscaler_dx12.dll" \
+      "$fgmod_path/fsr4-412-int8-rdna2/amd_fidelityfx_upscaler_dx12.dll" \
       "$fgmod_path/fsr4-rdna2-3/amd_fidelityfx_upscaler_dx12.dll" \
       "$fgmod_path/fsr4-rdna4/amd_fidelityfx_upscaler_dx12.dll" \
       "$fgmod_path/fsr4-rdna3-4-official-411/amd_fidelityfx_upscaler_dx12.dll" \
@@ -258,7 +307,7 @@ done
 unset cleanup_file
 
 # === Optional: Backup Original DLLs ===
-original_dlls=("d3dcompiler_47.dll" "amd_fidelityfx_dx12.dll" "amd_fidelityfx_framegeneration_dx12.dll" "amd_fidelityfx_upscaler_dx12.dll" "amdxcffx64.dll" "amdxc64.dll" "amd_fidelityfx_vk.dll")
+original_dlls=("d3dcompiler_47.dll" "amd_fidelityfx_dx12.dll" "amd_fidelityfx_framegeneration_dx12.dll" "amd_fidelityfx_framegeneration_vk.dll" "amd_fidelityfx_upscaler_dx12.dll" "amd_fidelityfx_upscaler_vk.dll" "amdxcffx64.dll" "amdxc64.dll" "amd_fidelityfx_vk.dll")
 for dll in "${original_dlls[@]}"; do
   existing_path="$exe_folder_path/$dll"
   backup_path="$exe_folder_path/$dll.b"
@@ -311,6 +360,15 @@ fi
 # OptiScaler 0.9.0-pre11 can assert on Proton when HQ font auto mode tries to load
 # an external TTF that is not present. Only normalize the default auto value.
 sed -i 's/^UseHQFont[[:space:]]*=[[:space:]]*auto$/UseHQFont=false/' "$exe_folder_path/OptiScaler.ini" || true
+
+if [[ -f "$exe_folder_path/re_chunk_000.pak" ]]; then
+  sed -i 's/^Dxgi[[:space:]]*=.*$/Dxgi=false/' "$exe_folder_path/OptiScaler.ini" || true
+fi
+
+if [[ -f "$exe_folder_path/RDR2.exe" || -f "$exe_folder_path/rdr2.exe" ]]; then
+  sed -i 's/^FGInput[[:space:]]*=[[:space:]]*nukems$/FGInput=upscaler/' "$exe_folder_path/OptiScaler.ini" || true
+  sed -i 's/^FGOutput[[:space:]]*=[[:space:]]*nukems$/FGOutput=fsrfg/' "$exe_folder_path/OptiScaler.ini" || true
+fi
 
 if [[ ${#variant_ini_overrides[@]} -gt 0 && -n "$python_bin" ]]; then
   "$python_bin" - "$exe_folder_path/OptiScaler.ini" "${variant_ini_overrides[@]}" <<'PY'
@@ -428,7 +486,9 @@ cp -f "$fgmod_path/libxess_fg.dll" "$exe_folder_path/" || true
 cp -f "$fgmod_path/libxell.dll" "$exe_folder_path/" || true
 cp -f "$fgmod_path/amd_fidelityfx_dx12.dll" "$exe_folder_path/" || true
 cp -f "$fgmod_path/amd_fidelityfx_framegeneration_dx12.dll" "$exe_folder_path/" || true
+cp -f "$fgmod_path/amd_fidelityfx_framegeneration_vk.dll" "$exe_folder_path/" || true
 cp -f "$fsr4_upscaler_src" "$exe_folder_path/amd_fidelityfx_upscaler_dx12.dll" || true
+cp -f "$fgmod_path/amd_fidelityfx_upscaler_vk.dll" "$exe_folder_path/" || true
 cp -f "$fgmod_path/amd_fidelityfx_vk.dll" "$exe_folder_path/" || true
 for extra_file in "${variant_extra_files[@]}"; do
   if [[ -f "$variant_dir/$extra_file" ]]; then

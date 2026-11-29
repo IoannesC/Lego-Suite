@@ -158,7 +158,7 @@ const App: FC = memo(({}) => {
             fontWeight: 600,
           }}
         >
-          Version 0.351
+          Version 0.412
         </div>
       </div>
 

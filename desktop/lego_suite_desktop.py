@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LeGO Suite Desktop (v0.351)
+LeGO Suite Desktop (v0.412)
 Aplicación de Modo Escritorio con icono en la bandeja del sistema (System Tray)
 sincronizada en tiempo real con el plugin LeGO Suite de Decky Loader.
 """
@@ -12,1397 +12,113 @@ import sys
 if "QT_QPA_PLATFORM" not in os.environ and "WAYLAND_DISPLAY" in os.environ:
     os.environ["QT_QPA_PLATFORM"] = "xcb"
 
-import json
-import threading
-import math
-import time
-import socket
-import asyncio
 import colorsys
+import glob
+import json
+import math
+import socket
+import subprocess
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    QProcess,
-    Qt,
-    QTimer,
-    QRect,
-    QRectF,
+    QEvent,
+    QEasingCurve,
+    QFileSystemWatcher,
     QPoint,
     QPointF,
+    QProcess,
     QPropertyAnimation,
-    QEasingCurve,
-    QEvent,
+    QRect,
+    QRectF,
+    Qt,
     QThread,
+    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QIcon,
-    QPixmap,
-    QPainter,
-    QColor,
-    QBrush,
-    QConicalGradient,
-    QRadialGradient,
-    QPainterPath,
     QAction,
+    QBrush,
+    QColor,
+    QConicalGradient,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QRadialGradient,
 )
 from PyQt6.QtWidgets import (
-    QMessageBox,
     QApplication,
-    QMainWindow,
-    QDialog,
+    QCheckBox,
     QColorDialog,
-    QWidget,
-    QVBoxLayout,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
-    QSlider,
-    QCheckBox,
-    QComboBox,
-    QScrollArea,
-    QFrame,
-    QSystemTrayIcon,
+    QMainWindow,
     QMenu,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSlider,
     QStackedWidget,
-    QGridLayout,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
 )
 
-
 SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent
-if not (PROJECT_ROOT / "py_modules").exists() and (SCRIPT_DIR / "py_modules").exists():
-    PROJECT_ROOT = SCRIPT_DIR
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from lego_desktop import (
+    APP_VERSION,
+    ASSETS_DIR,
+    AnimatedFanWidget,
+    BackendClient,
+    CHARGE_LIMIT_STEPS,
+    ControllerShortcutThread,
+    DEFAULT_ACCENT_COLOR,
+    DEFAULT_BG_COLOR,
+    DEFAULT_CONTENT_COLOR,
+    DEFAULT_CONTENT_COLOR_2,
+    DEFAULT_FAN_VALUES,
+    DockHandle,
+    DualStickRgbWidget,
+    FAN_TEMPS,
+    HWDB_SENSOR_CONTENT,
+    HWDB_SENSOR_FILE,
+    LOGO_ICON_PATH,
+    LOGO_UI_PATH,
+    PROJECT_ROOT,
+    REMAP_OPTIONS,
+    RGB_MODES,
+    RPC_HOST,
+    RPC_PORT,
+    SETTINGS_DIR,
+    SETTINGS_FILE,
+    SINGLE_INSTANCE_PORT,
+    STICK_PATH,
+    TDP_FILE,
+    TEXTS,
+    THEME_PRESETS,
+    TelemetryMonitorThread,
+    ThemeSettingsDialog,
+    build_dynamic_stylesheet,
+    find_settings_dir,
+    get_real_user_home,
+    get_real_user_info,
+    is_wayland_platform,
+    kwin_configure_window,
+    lighten_hex as _lighten_hex,
+    set_window_skip_taskbar,
+    tr,
+)
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
-LOGO_ICON_PATH = ASSETS_DIR / "logo.jpg"
-LOGO_UI_PATH = ASSETS_DIR / "logo_ui.png"
-STICK_PATH = ASSETS_DIR / "stick.png"
-
-RPC_HOST = "127.0.0.1"
-RPC_PORT = 47392
-SINGLE_INSTANCE_PORT = 47393
-
-DEFAULT_BG_COLOR = "#0e1015"
-DEFAULT_CONTENT_COLOR = "#181b24"
-DEFAULT_CONTENT_COLOR_2 = "#1e2433"
-DEFAULT_ACCENT_COLOR = "#3b82f6"
-HWDB_SENSOR_FILE = Path("/etc/udev/hwdb.d/61-sensor-local.hwdb")
-HWDB_SENSOR_CONTENT = "sensor:modalias:platform:HID-SENSOR-200073*\n ACCEL_MOUNT_MATRIX=1, 0, 0; 0, 1, 0; 0, 0, 1\n"
-
-
-def _get_real_user_home() -> Path:
-    import pwd
-    pkexec_uid = os.environ.get("PKEXEC_UID")
-    if pkexec_uid:
-        try:
-            return Path(pwd.getpwuid(int(pkexec_uid)).pw_dir)
-        except Exception:
-            pass
-    sudo_user = os.environ.get("SUDO_USER")
-    if sudo_user:
-        try:
-            return Path(pwd.getpwnam(sudo_user).pw_dir)
-        except Exception:
-            pass
-    return Path.home()
-
-
-def find_settings_dir() -> Path:
-    env_dir = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
-    if env_dir:
-        p = Path(env_dir)
-        if p.exists() or p.parent.exists():
-            return p
-
-    real_home = _get_real_user_home()
-    candidates = [
-        real_home / "homebrew" / "settings" / "LeGO Suite",
-        Path.home() / "homebrew" / "settings" / "LeGO Suite",
-    ]
-    if os.geteuid() == 0:
-        candidates.extend(sorted(Path("/home").glob("*/homebrew/settings/LeGO Suite")))
-    candidates.append(real_home / ".config" / "lego-suite")
-    for c in candidates:
-        if (c / "settings.json").exists():
-            return c
-    for c in candidates:
-        if c.parent.exists():
-            try:
-                c.mkdir(parents=True, exist_ok=True)
-                return c
-            except Exception:
-                pass
-    fallback = Path.home() / ".config" / "lego-suite"
-    try:
-        fallback.mkdir(parents=True, exist_ok=True)
-        return fallback
-    except OSError:
-        tmp_fb = Path("/tmp/lego-suite-settings")
-        tmp_fb.mkdir(parents=True, exist_ok=True)
-        return tmp_fb
-
-
-SETTINGS_DIR = find_settings_dir()
-SETTINGS_FILE = SETTINGS_DIR / "settings.json"
-TDP_FILE = SETTINGS_DIR / "tdp.json"
-
-
-
-class _DummyLogger:
-    def info(self, *a, **kw):
-        pass
-
-    def error(self, *a, **kw):
-        pass
-
-    def warning(self, *a, **kw):
-        pass
-
-    def debug(self, *a, **kw):
-        pass
-
-
-class _DeckyPluginShim:
-    DECKY_PLUGIN_DIR = str(PROJECT_ROOT)
-    DECKY_PLUGIN_SETTINGS_DIR = str(SETTINGS_DIR)
-    DECKY_USER_HOME = str(Path.home())
-    logger = _DummyLogger()
-
-
-class _SettingsManagerShim:
-    def __init__(self, name="settings", settings_directory=None):
-        self.dir = Path(settings_directory or SETTINGS_DIR)
-        self.path = self.dir / f"{name}.json"
-        self.settings = {}
-        self.read()
-
-    def read(self):
-        try:
-            if self.path.exists():
-                with open(self.path, "r", encoding="utf-8") as f:
-                    self.settings = json.load(f)
-        except Exception:
-            if not isinstance(self.settings, dict):
-                self.settings = {}
-
-    def commit(self):
-        try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=2)
-        except Exception:
-            pass
-
-    def getSetting(self, key, default=None):
-        self.read()
-        return self.settings.get(key, default)
-
-    def setSetting(self, key, value):
-        self.read()
-        self.settings[key] = value
-        self.commit()
-        return value
-
-
-
-class BackendClient:
-    def __init__(self):
-        self.rpc_available = False
-        self._local_plugin = None
-        self._loop = asyncio.new_event_loop()
-
-    def _init_local_fallback(self):
-        if self._local_plugin is not None:
-            return
-        os.environ.setdefault("DECKY_PLUGIN_DIR", str(PROJECT_ROOT))
-        os.environ.setdefault("DECKY_PLUGIN_SETTINGS_DIR", str(SETTINGS_DIR))
-        os.environ.setdefault("DECKY_USER_HOME", str(Path.home()))
-        if "decky_plugin" not in sys.modules:
-            sys.modules["decky_plugin"] = _DeckyPluginShim()
-        if "settings" not in sys.modules:
-            import types
-            mod = types.ModuleType("settings")
-            mod.SettingsManager = _SettingsManagerShim
-            sys.modules["settings"] = mod
-        py_mod_dir = str(PROJECT_ROOT / "py_modules")
-        if py_mod_dir not in sys.path:
-            sys.path.insert(0, py_mod_dir)
-        if str(PROJECT_ROOT) not in sys.path:
-            sys.path.insert(0, str(PROJECT_ROOT))
-        try:
-            import main as plugin_main
-            self._local_plugin = plugin_main.Plugin()
-        except Exception as e:
-            print(f"[LeGO Suite Desktop] Local fallback init warning: {e}")
-
-    def call(self, method: str, *args, **kwargs):
-        try:
-            token = ""
-            token_path = PROJECT_ROOT / ".rpc_token"
-            if token_path.exists():
-                token = token_path.read_text(encoding="utf-8").strip()
-            with socket.create_connection((RPC_HOST, RPC_PORT), timeout=1.2) as sock:
-                payload = json.dumps({"token": token, "method": method, "args": list(args), "kwargs": kwargs}) + "\n"
-                sock.sendall(payload.encode("utf-8"))
-                buf = b""
-                while not buf.endswith(b"\n"):
-                    chunk = sock.recv(65536)
-                    if not chunk:
-                        break
-                    buf += chunk
-                if buf:
-                    resp = json.loads(buf.decode("utf-8"))
-                    self.rpc_available = True
-                    if resp.get("ok"):
-                        return resp.get("result")
-        except Exception:
-            self.rpc_available = False
-
-        self._init_local_fallback()
-        if self._local_plugin and hasattr(self._local_plugin, method):
-            try:
-                fn = getattr(self._local_plugin, method)
-                return self._loop.run_until_complete(fn(*args, **kwargs))
-            except Exception as e:
-                print(f"[LeGO Suite Desktop] Direct call {method} error: {e}")
-        return None
-
-
-
-def _lighten_hex(hex_color: str, factor: float = 1.25) -> str:
-    c = QColor(hex_color)
-    if not c.isValid():
-        c = QColor(DEFAULT_CONTENT_COLOR)
-    r = min(255, int(c.red() * factor + 14))
-    g = min(255, int(c.green() * factor + 14))
-    b = min(255, int(c.blue() * factor + 14))
-    return f"#{r:02x}{g:02x}{b:02x}"
-
-
-def build_dynamic_stylesheet(bg_color: str, content_color: str, accent_color: str = DEFAULT_ACCENT_COLOR, content_color_2: str = "") -> str:
-    bg = bg_color if QColor(bg_color).isValid() else DEFAULT_BG_COLOR
-    card = content_color if QColor(content_color).isValid() else DEFAULT_CONTENT_COLOR
-    card1 = card
-    card2 = content_color_2 if (content_color_2 and QColor(content_color_2).isValid()) else _lighten_hex(card1, 1.15)
-    accent = accent_color if QColor(accent_color).isValid() else DEFAULT_ACCENT_COLOR
-    border = _lighten_hex(card1, 1.35)
-    ctrl_bg = _lighten_hex(card1, 1.22)
-    ctrl_hover = _lighten_hex(card1, 1.45)
-    accent_border = _lighten_hex(accent, 1.2)
-
-    return f"""
-QMainWindow {{
-    background-color: transparent;
-}}
-QWidget#RootWidget {{
-    background-color: transparent;
-}}
-QFrame#WindowFrame {{
-    background-color: {bg};
-    border: 1.5px solid {border};
-    border-radius: 18px;
-}}
-QDialog {{
-    background-color: {bg};
-    color: #f3f4f6;
-    font-family: "Noto Sans", "Inter", "Segoe UI", sans-serif;
-    font-size: 13px;
-    border: 1.5px solid {border};
-    border-radius: 14px;
-}}
-QScrollArea {{
-    background-color: transparent;
-    border: none;
-}}
-QScrollBar:vertical {{
-    background: rgba(255, 255, 255, 0.04);
-    width: 22px;
-    margin: 4px 2px 4px 2px;
-    border-radius: 8px;
-}}
-QScrollBar::handle:vertical {{
-    background: {accent};
-    min-height: 48px;
-    border-radius: 8px;
-    border: 2px solid rgba(255, 255, 255, 0.2);
-}}
-QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed {{
-    background: {accent_border};
-    border-color: #ffffff;
-}}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-    height: 0px;
-    background: none;
-}}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-    background: none;
-}}
-QWidget#ScrollContent {{
-    background-color: transparent;
-}}
-QFrame.SectionCard {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {card1}, stop:1 {card2});
-    border: 1px solid {border};
-    border-radius: 10px;
-}}
-QLabel.SectionTitle {{
-    color: #9ca3af;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}}
-QLabel.RowLabel {{
-    color: #e5e7eb;
-    font-size: 13px;
-    font-weight: 500;
-}}
-QLabel.ValueBadge {{
-    color: #ffffff;
-    font-size: 13px;
-    font-weight: 700;
-}}
-QPushButton.TabBtn {{
-    background-color: {card};
-    color: #9ca3af;
-    border: 1px solid {border};
-    border-bottom: 2px solid transparent;
-    border-radius: 6px;
-    padding: 8px 8px;
-    font-weight: 600;
-    font-size: 13px;
-}}
-QPushButton.TabBtn:hover {{
-    background-color: {ctrl_hover};
-}}
-QPushButton.TabBtn[active="true"] {{
-    background-color: {ctrl_hover};
-    color: #ffffff;
-    border-bottom: 2px solid {accent};
-    font-weight: 700;
-}}
-QPushButton.GearBtn {{
-    background-color: {card};
-    color: #d1d5db;
-    border: 1px solid {border};
-    border-radius: 14px;
-    font-size: 15px;
-    font-weight: 700;
-}}
-QPushButton.GearBtn:hover {{
-    background-color: {ctrl_hover};
-    color: #ffffff;
-}}
-QPushButton.WindowCtrlBtn {{
-    background-color: {card};
-    color: #9ca3af;
-    border: 1px solid {border};
-    border-radius: 14px;
-    font-size: 12px;
-    font-weight: 700;
-}}
-QPushButton.WindowCtrlBtn:hover {{
-    background-color: {ctrl_hover};
-    color: #ffffff;
-}}
-QPushButton.WindowCtrlBtn#BtnClose:hover {{
-    background-color: #ef4444;
-    color: #ffffff;
-    border-color: #f87171;
-}}
-QPushButton.DockBtn {{
-    background-color: {card};
-    color: #f3f4f6;
-    border: 1px solid {border};
-    border-radius: 10px;
-    font-size: 24px;
-    font-weight: 800;
-    padding-bottom: 2px;
-}}
-QPushButton.DockBtn:hover {{
-    background-color: {ctrl_hover};
-    color: #ffffff;
-    border-color: {accent_border};
-}}
-QPushButton.DockBtn:pressed {{
-    background-color: {accent};
-    color: #ffffff;
-}}
-QFrame#DockHandle {{
-    background-color: {card};
-    border: 1.5px solid {border};
-    border-right: none;
-    border-top-left-radius: 14px;
-    border-bottom-left-radius: 14px;
-}}
-QFrame#DockHandle:hover {{
-    background-color: {ctrl_hover};
-    border-color: {accent_border};
-}}
-QPushButton.ActionBtn {{
-    background-color: {ctrl_bg};
-    color: #f3f4f6;
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-weight: 600;
-}}
-QPushButton.ActionBtn:hover {{
-    background-color: {ctrl_hover};
-}}
-QComboBox {{
-    background-color: {ctrl_bg};
-    color: #f3f4f6;
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 4px 8px;
-    min-width: 130px;
-}}
-QComboBox::drop-down {{
-    border: none;
-}}
-QComboBox QAbstractItemView {{
-    background-color: {card};
-    color: #f3f4f6;
-    selection-background-color: {ctrl_hover};
-}}
-QCheckBox {{
-    color: #e5e7eb;
-    font-weight: 500;
-    spacing: 8px;
-}}
-QCheckBox::indicator {{
-    width: 36px;
-    height: 20px;
-    border-radius: 10px;
-    background-color: {ctrl_bg};
-    border: 1px solid {border};
-}}
-QCheckBox::indicator:checked {{
-    background-color: {accent};
-    border: 1px solid {accent_border};
-}}
-QSlider::groove:horizontal {{
-    height: 14px;
-    background: {ctrl_bg};
-    border-radius: 7px;
-}}
-QSlider::sub-page:horizontal {{
-    background: {accent};
-    border-radius: 7px;
-}}
-QSlider::handle:horizontal {{
-    background: #ffffff;
-    border: 3px solid {accent};
-    width: 28px;
-    height: 28px;
-    margin: -7px 0;
-    border-radius: 14px;
-}}
-QSlider#HueSlider::groove:horizontal {{
-    height: 16px;
-    border-radius: 8px;
-    background: qlineargradient(
-        x1:0, y1:0, x2:1, y2:0,
-        stop:0.00 hsl(0, 100%, 50%),
-        stop:0.17 hsl(60, 100%, 50%),
-        stop:0.33 hsl(120, 100%, 50%),
-        stop:0.50 hsl(180, 100%, 50%),
-        stop:0.67 hsl(240, 100%, 50%),
-        stop:0.83 hsl(300, 100%, 50%),
-        stop:1.00 hsl(359, 100%, 50%)
-    );
-}}
-QCheckBox:disabled {{
-    color: #6b7280;
-}}
-QCheckBox::indicator:disabled {{
-    background-color: rgba(255, 255, 255, 0.04);
-    border-color: rgba(255, 255, 255, 0.08);
-}}
-QLabel:disabled {{
-    color: #6b7280;
-}}
-QPushButton:disabled {{
-    color: #6b7280;
-    background-color: rgba(255, 255, 255, 0.03);
-    border-color: rgba(255, 255, 255, 0.08);
-}}
-QComboBox:disabled {{
-    color: #6b7280;
-    background-color: rgba(255, 255, 255, 0.03);
-    border-color: rgba(255, 255, 255, 0.08);
-}}
-QSlider:disabled {{
-    opacity: 0.35;
-}}
-QSlider::sub-page:horizontal:disabled {{
-    background: #4b5563;
-}}
-QSlider::handle:horizontal:disabled {{
-    background: #6b7280;
-    border-color: #4b5563;
-}}
-"""
-
-
-
-THEME_PRESETS = [
-    ("theme_preset_0", "#0e1015", "#181b24", "#1e2433"),
-    ("theme_preset_1", "#000000", "#121216", "#1a1a24"),
-    ("theme_preset_2", "#091326", "#132342", "#1b345f"),
-    ("theme_preset_3", "#1c0b10", "#2e141d", "#421a28"),
-    ("theme_preset_4", "#081c15", "#123026", "#184234"),
-    ("theme_preset_5", "#1c1e24", "#2a2e39", "#383e4d"),
-]
-
-
-
-TEXTS = {
-    "es": {
-        "tab_tdp": "TDP",
-        "tab_controls": "Controles",
-        "tab_screen": "Pantalla",
-        "card_tdp_mode": "Modo Térmico",
-        "mode_quiet": "Silencioso",
-        "mode_balanced": "Balanceado",
-        "mode_performance": "Rendimiento",
-        "mode_custom": "Personalizado",
-        "card_tdp": "TDP & Rendimiento",
-        "lbl_tdp": "TDP (Potencia Térmica de Diseño)",
-        "card_cpu": "Control de CPU",
-        "chk_cpu_boost": "Activar CPU Boost",
-        "chk_smt": "Activar SMT (Multithreading)",
-        "lbl_governor": "Gobernador de Energía CPU",
-        "lbl_epp": "Preferencia de Energía (EPP)",
-        "card_bat": "Batería y Energía",
-        "chk_charge_limit": "Activar Límite de Carga (80%)",
-        "lbl_charge_val": "Límite de Carga",
-        "card_monitor": "Monitoreo Térmico y Ventilador",
-        "card_fan": "Curvas de Ventilación",
-        "card_resources": "Monitoreo de Recursos",
-        "chk_fan_enabled": "Activar Curvas de Ventilación Personalizadas",
-        "chk_full_fan": "Velocidad Máxima",
-        "chk_thermal_safety": "Seguridad Térmica (Activar máxima velocidad de ventilador\nsi se superan los 80º)",
-        "chk_disable_fan_limits": "Desactivar Límites de Curva",
-        "chk_fan_profile": "Activar Perfil de Ventilador",
-        "card_range": "Rango de TDP",
-        "lbl_min_tdp": "TDP Mínimo",
-        "lbl_max_tdp": "TDP Máximo",
-        "card_rgb": "Iluminación del Mando (RGB)",
-        "chk_power_led": "Activar LED del Botón de Encendido",
-        "chk_rgb_control": "Activar Control RGB de Legion Go",
-        "chk_controller_led": "LED de Mandos",
-        "lbl_rgb_mode": "Modo de Iluminación",
-        "lbl_rgb_brightness": "Brillo de Luces RGB",
-        "lbl_rgb_speed": "Velocidad de Efecto RGB",
-        "chk_sync_slider_color": "Elegir color Slider/Ticks",
-        "card_remap": "Reasignación de Botones Traseros",
-        "chk_remap_enabled": "Activar Reasignación de Mandos",
-        "lbl_rumble_intensity": "Intensidad de Vibración",
-        "rumble_off": "Desactivada",
-        "rumble_low": "Baja",
-        "rumble_medium": "Media",
-        "rumble_high": "Alta",
-        "chk_touchpad": "Touchpad Derecho",
-        "chk_guide_shortcut": "Abrir/Cerrar LeGO Suite con botón Guía / Select",
-        "btn_y1": "Botón Trasero Y1",
-        "btn_y2": "Botón Trasero Y2",
-        "btn_y3": "Botón Trasero Y3",
-        "btn_m2": "Botón Trasero M2",
-        "btn_m3": "Botón Trasero M3",
-        "remap_disabled": "Desactivado",
-        "remap_lb": "Botón Superior Izq (LB)",
-        "remap_lt": "Gatillo Izquierdo (LT)",
-        "remap_rb": "Botón Superior Der (RB)",
-        "remap_rt": "Gatillo Derecho (RT)",
-        "remap_l3": "Pulsar Stick Izq (L3)",
-        "remap_r3": "Pulsar Stick Der (R3)",
-        "remap_dpad_up": "Cruceta Arriba",
-        "remap_dpad_down": "Cruceta Abajo",
-        "remap_dpad_left": "Cruceta Izquierda",
-        "remap_dpad_right": "Cruceta Derecha",
-        "remap_view": "Vista / Select",
-        "remap_menu": "Menú / Start",
-        "card_disp": "Pantalla: Brillo y Contraste",
-        "lbl_screen_brightness": "Brillo de la Pantalla",
-        "lbl_screen_contrast": "Contraste de la Pantalla",
-        "card_sensor": "Rotación y Sensor de Orientación",
-        "lbl_hwdb_status_title": "Estado del archivo hwdb:",
-        "lbl_hwdb_desc": "Inyecta la matriz del acelerómetro en /etc/udev/hwdb.d/61-sensor-local.hwdb para calibrar el sensor.",
-        "btn_inject_hwdb": "Reinstalar / Calibrar Sensor (Sudo)",
-        "btn_inject_hwdb_clean": "Inyectar Sensor (Sudo)",
-        "lbl_auto_rotate_hint": "Activa la rotación automática en configuración de pantalla",
-        "card_als": "Sensor de Luz Ambiente (ALS)",
-        "chk_als": "Activar Brillo Automático (Experimental)",
-        "lbl_als_sens": "Sensibilidad",
-        "lbl_als_poll": "Intervalo de Sondeo (ms)",
-        "lbl_als_smooth": "Suavizado de Transición (s)",
-        "lbl_als_offset": "Ajuste de Brillo",
-        "sensor_ok": "✓ Sensor configurado",
-        "sensor_missing": "✗ No configurado",
-        "settings_title": "Ajustes de Interfaz - LeGO Suite",
-        "theme_custom_title": "Personalizar UI y Colores",
-        "lbl_language": "Idioma:",
-        "lbl_bg_color": "Color de Fondo:",
-        "lbl_ct_color": "Color Primario Tarjetas:",
-        "lbl_ct2_color": "Color Secundario Tarjetas:",
-        "lbl_ac_color": "Color Sliders / Ticks:",
-        "lbl_quick_themes": "Temas Rápidos:",
-        "btn_reset": "Restaurar defecto",
-        "btn_accept": "Aceptar",
-        "btn_color_pick_bg": "Color de Fondo",
-        "btn_color_pick_ct": "Color Primario de Tarjetas",
-        "btn_color_pick_ct2": "Color Secundario de Tarjetas",
-        "btn_color_pick_ac": "Color de Sliders y Ticks",
-        "theme_preset_0": "Oscuro Original",
-        "theme_preset_1": "Negro OLED",
-        "theme_preset_2": "Azul Legion",
-        "theme_preset_3": "Rojo Carmesí",
-        "theme_preset_4": "Verde Esmeralda",
-        "theme_preset_5": "Gris Grafito",
-        "saved_badge": "Guardado",
-        "status_decky_rpc": "Decky RPC Activo",
-        "status_local_sync": "Sincronizado (Local)",
-        "status_sync": "Sincronizado",
-        "btn_ip_submenu": "Configuración de Input Plumber",
-        "btn_ip_back": "Volver a Controles",
-        "lbl_ip_title": "Input Plumber",
-        "lbl_ip_desc": "Modo de mando, emulación y perfiles de mapeo",
-        "lbl_ip_status_active": "Servicio Activo / D-Bus",
-        "lbl_ip_status_standby": "Inactivo / Standby",
-        "lbl_ip_mode": "Objetivo de emulación",
-        "lbl_ip_profiles": "Perfiles de Mapeo Rápido",
-        "chk_ip_swap_menu": "Intercambiar Botones de Menú\n(Select/Guide y Start/QuickAccess)",
-        "chk_ip_swap_select_start": "Intercambiar Select y Start",
-        "chk_ip_swap_guide_qa": "Intercambiar Guide y QuickAccess",
-        "chk_ip_swap_vol": "Intercambiar Botones de Volumen\n(Invertir + / -)",
-        "btn_reset_controllers": "Resetear Mandos",
-        "lbl_reset_controllers_desc": "Reinicio USB y valores de fábrica (HHD). Atajo físico: Izq: Legion L + LB + LS | Der: Legion R + RB + RS",
-        "msg_reset_controllers_success": "Mandos reseteados correctamente",
-        "chk_dock_mode": "Barra lateral replegable al borde",
-        "chk_dock_mode_desc": "Muestra un botón en la cabecera para replegar la ventana en una pestaña lateral y desplegarla al tocarla.",
-        "chk_optiscaler_enabled": "Activar Optiscaler Injector en el plugin",
-        "btn_dock_collapse": "Replegar al borde derecho",
-        "btn_dock_expand": "Desplegar panel",
-        "btn_minimize": "Minimizar",
-        "btn_close": "Cerrar",
-        "gear_tooltip": "Cambiar colores e idioma de la UI",
-        "tray_tooltip": "LeGO Suite v0.351 • TDP: {tdp}W • Carga: {charge}%"
-    },
-    "en": {
-        "tab_tdp": "TDP",
-        "tab_controls": "Controls",
-        "tab_screen": "Screen",
-        "card_tdp_mode": "Thermal Mode",
-        "mode_quiet": "Quiet",
-        "mode_balanced": "Balanced",
-        "mode_performance": "Performance",
-        "mode_custom": "Custom",
-        "card_tdp": "TDP & Performance",
-        "lbl_tdp": "TDP (Thermal Design Power)",
-        "card_cpu": "CPU Controls",
-        "chk_cpu_boost": "Enable CPU Boost",
-        "chk_smt": "Enable SMT (Multithreading)",
-        "lbl_governor": "CPU Power Governor",
-        "lbl_epp": "Energy Preference (EPP)",
-        "card_bat": "Battery & Power",
-        "chk_charge_limit": "Enable Charge Limit (80%)",
-        "lbl_charge_val": "Charge Limit",
-        "card_monitor": "Thermal & Fan Monitor",
-        "card_fan": "Fan Curves",
-        "card_resources": "Resource Monitor",
-        "chk_fan_enabled": "Enable Custom Fan Curves",
-        "chk_full_fan": "Full Speed",
-        "chk_thermal_safety": "Thermal Safety (Enable max fan speed if 80°C is exceeded)",
-        "chk_disable_fan_limits": "Disable Fan Curve Limits",
-        "chk_fan_profile": "Enable Fan Profile",
-        "card_range": "TDP Range",
-        "lbl_min_tdp": "Minimum TDP",
-        "lbl_max_tdp": "Maximum TDP",
-        "card_rgb": "Controller Lighting (RGB)",
-        "chk_power_led": "Enable Power Button LED",
-        "chk_rgb_control": "Enable Legion Go RGB Control",
-        "chk_controller_led": "Controller LED",
-        "lbl_rgb_mode": "Lighting Mode",
-        "lbl_rgb_brightness": "RGB Brightness",
-        "lbl_rgb_speed": "RGB Speed",
-        "chk_sync_slider_color": "Custom Slider/Ticks Color",
-        "card_remap": "Remap Back Buttons",
-        "chk_remap_enabled": "Enable Controller Remapping",
-        "lbl_rumble_intensity": "Vibration Intensity",
-        "rumble_off": "Off",
-        "rumble_low": "Low",
-        "rumble_medium": "Medium",
-        "rumble_high": "High",
-        "chk_touchpad": "Right Touchpad",
-        "chk_guide_shortcut": "Open/Close LeGO Suite with Guide / Select button",
-        "btn_y1": "Back Button Y1",
-        "btn_y2": "Back Button Y2",
-        "btn_y3": "Back Button Y3",
-        "btn_m2": "Back Button M2",
-        "btn_m3": "Back Button M3",
-        "remap_disabled": "Disabled",
-        "remap_lb": "Left Bumper (LB)",
-        "remap_lt": "Left Trigger (LT)",
-        "remap_rb": "Right Bumper (RB)",
-        "remap_rt": "Right Trigger (RT)",
-        "remap_l3": "Left Stick Click (L3)",
-        "remap_r3": "Right Stick Click (R3)",
-        "remap_dpad_up": "D-Pad Up",
-        "remap_dpad_down": "D-Pad Down",
-        "remap_dpad_left": "D-Pad Left",
-        "remap_dpad_right": "D-Pad Right",
-        "remap_view": "View / Select",
-        "remap_menu": "Menu / Start",
-        "card_disp": "Display: Brightness & Contrast",
-        "lbl_screen_brightness": "Screen Brightness",
-        "lbl_screen_contrast": "Screen Contrast",
-        "card_sensor": "Orientation & Auto-Rotation Sensor",
-        "lbl_hwdb_status_title": "hwdb file status:",
-        "lbl_hwdb_desc": "Injects the accelerometer mount matrix into /etc/udev/hwdb.d/61-sensor-local.hwdb to calibrate the sensor.",
-        "btn_inject_hwdb": "Reinstall / Calibrate Sensor (Sudo)",
-        "btn_inject_hwdb_clean": "Inject Sensor (Sudo)",
-        "lbl_auto_rotate_hint": "Enable automatic rotation in display settings",
-        "card_als": "Ambient Light Sensor (ALS)",
-        "chk_als": "Enable Auto Brightness (Experimental)",
-        "lbl_als_sens": "Sensitivity",
-        "lbl_als_poll": "Poll Rate (ms)",
-        "lbl_als_smooth": "Smooth Time (s)",
-        "lbl_als_offset": "Brightness Offset",
-        "sensor_ok": "✓ Sensor configured",
-        "sensor_missing": "✗ Not configured",
-        "settings_title": "Interface Settings - LeGO Suite",
-        "theme_custom_title": "UI & Colors Customization",
-        "lbl_language": "Language:",
-        "lbl_bg_color": "Background Color:",
-        "lbl_ct_color": "Primary Card Color:",
-        "lbl_ct2_color": "Secondary Card Color:",
-        "lbl_ac_color": "Sliders / Ticks Color:",
-        "lbl_quick_themes": "Quick Themes:",
-        "btn_reset": "Reset Default",
-        "btn_accept": "Accept",
-        "btn_color_pick_bg": "Background Color",
-        "btn_color_pick_ct": "Primary Card Color",
-        "btn_color_pick_ct2": "Secondary Card Color",
-        "btn_color_pick_ac": "Sliders and Ticks Color",
-        "theme_preset_0": "Original Dark",
-        "theme_preset_1": "OLED Black",
-        "theme_preset_2": "Legion Blue",
-        "theme_preset_3": "Crimson Red",
-        "theme_preset_4": "Emerald Green",
-        "theme_preset_5": "Graphite Gray",
-        "saved_badge": "Saved",
-        "status_decky_rpc": "Decky RPC Active",
-        "status_local_sync": "Synchronized (Local)",
-        "status_sync": "Synchronized",
-        "btn_ip_submenu": "Input Plumber Settings",
-        "btn_ip_back": "Back to Controls",
-        "lbl_ip_title": "Input Plumber",
-        "lbl_ip_desc": "Controller target mode, emulation & mapping profiles",
-        "lbl_ip_status_active": "Service Active / D-Bus",
-        "lbl_ip_status_standby": "Inactive / Standby",
-        "lbl_ip_mode": "Target Emulation",
-        "lbl_ip_profiles": "Quick Mapping Profiles",
-        "chk_ip_swap_menu": "Swap Menu Buttons\n(Select/Guide & Start/QuickAccess)",
-        "chk_ip_swap_select_start": "Swap Select & Start",
-        "chk_ip_swap_guide_qa": "Swap Guide & QuickAccess",
-        "chk_ip_swap_vol": "Swap Volume Buttons\n(Invert + / -)",
-        "btn_reset_controllers": "Reset Controllers",
-        "lbl_reset_controllers_desc": "USB reset & factory defaults (HHD). Hardware combo: Left: Legion L + LB + LS | Right: Legion R + RB + RS",
-        "msg_reset_controllers_success": "Controllers reset successfully",
-        "chk_dock_mode": "Collapsible sidebar edge tab",
-        "chk_dock_mode_desc": "Adds a header button to collapse the window into a side tab and slide open when touched.",
-        "chk_optiscaler_enabled": "Enable Optiscaler Injector in the plugin",
-        "btn_dock_collapse": "Collapse to right edge",
-        "btn_dock_expand": "Expand panel",
-        "btn_minimize": "Minimize",
-        "btn_close": "Close",
-        "gear_tooltip": "Change UI colors and language",
-        "tray_tooltip": "LeGO Suite v0.351 • TDP: {tdp}W • Charge: {charge}%"
-    }
-}
-def tr(key: str, lang: str = "es") -> str:
-    dic = TEXTS.get(lang) or TEXTS["es"]
-    return dic.get(key) or TEXTS["es"].get(key, key)
-
-
-class ThemeSettingsDialog(QDialog):
-    def __init__(self, parent, bg_color: str, content_color: str, accent_color: str, current_lang: str, on_apply_callback, dock_mode: bool = True, content_color_2: str = "", optiscaler_enabled: bool = True):
-        super().__init__(parent)
-        self.bg_color = bg_color
-        self.content_color = content_color
-        self.content_color_2 = content_color_2 or _lighten_hex(content_color, 1.15)
-        self.accent_color = accent_color or DEFAULT_ACCENT_COLOR
-        self.current_lang = current_lang or "es"
-        self.dock_mode = bool(dock_mode)
-        self.optiscaler_enabled = bool(optiscaler_enabled)
-        self.on_apply = on_apply_callback
-
-        self.setWindowTitle(tr("settings_title", self.current_lang))
-        self.setFixedSize(410, 555)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(11)
-
-        self.title_lbl = QLabel(tr("theme_custom_title", self.current_lang))
-        self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 700; color: #ffffff;")
-        layout.addWidget(self.title_lbl)
-
-        lang_row = QHBoxLayout()
-        self.lbl_lang = QLabel(tr("lbl_language", self.current_lang))
-        self.lbl_lang.setStyleSheet("color: #e5e7eb; font-weight: 600; font-size: 13px;")
-        self.cmb_lang = QComboBox()
-        self.cmb_lang.addItem("Español", "es")
-        self.cmb_lang.addItem("English", "en")
-        idx = self.cmb_lang.findData(self.current_lang)
-        if idx >= 0:
-            self.cmb_lang.setCurrentIndex(idx)
-        self.cmb_lang.currentIndexChanged.connect(self._on_lang_changed)
-        lang_row.addWidget(self.lbl_lang)
-        lang_row.addStretch()
-        lang_row.addWidget(self.cmb_lang)
-        layout.addLayout(lang_row)
-
-        dock_box = QVBoxLayout()
-        dock_box.setSpacing(2)
-        self.chk_dock_mode = QCheckBox(tr("chk_dock_mode", self.current_lang))
-        self.chk_dock_mode.setChecked(self.dock_mode)
-        self.chk_dock_mode.setStyleSheet("color: #e5e7eb; font-weight: 600; font-size: 13px;")
-        self.chk_dock_mode.toggled.connect(self._on_dock_mode_toggled)
-        dock_box.addWidget(self.chk_dock_mode)
-
-        self.lbl_dock_desc = QLabel(tr("chk_dock_mode_desc", self.current_lang))
-        self.lbl_dock_desc.setStyleSheet("color: #9ca3af; font-size: 11px; margin-left: 22px;")
-        self.lbl_dock_desc.setWordWrap(True)
-        dock_box.addWidget(self.lbl_dock_desc)
-        layout.addLayout(dock_box)
-
-        self.chk_optiscaler_enabled = QCheckBox(tr("chk_optiscaler_enabled", self.current_lang))
-        self.chk_optiscaler_enabled.setChecked(self.optiscaler_enabled)
-        self.chk_optiscaler_enabled.setStyleSheet("color: #e5e7eb; font-weight: 600; font-size: 13px;")
-        self.chk_optiscaler_enabled.toggled.connect(self._on_optiscaler_toggled)
-        layout.addWidget(self.chk_optiscaler_enabled)
-
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: rgba(255, 255, 255, 0.15);")
-        layout.addWidget(sep)
-
-        bg_row = QHBoxLayout()
-        self.lbl_bg = QLabel(tr("lbl_bg_color", self.current_lang))
-        self.lbl_bg.setProperty("class", "RowLabel")
-        self.btn_pick_bg = QPushButton(self.bg_color)
-        self.btn_pick_bg.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pick_bg.clicked.connect(self._pick_bg_color)
-        bg_row.addWidget(self.lbl_bg)
-        bg_row.addStretch()
-        bg_row.addWidget(self.btn_pick_bg)
-        layout.addLayout(bg_row)
-
-        ct_row = QHBoxLayout()
-        self.lbl_ct = QLabel(tr("lbl_ct_color", self.current_lang))
-        self.lbl_ct.setProperty("class", "RowLabel")
-        self.btn_pick_ct = QPushButton(self.content_color)
-        self.btn_pick_ct.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pick_ct.clicked.connect(self._pick_content_color)
-        ct_row.addWidget(self.lbl_ct)
-        ct_row.addStretch()
-        ct_row.addWidget(self.btn_pick_ct)
-        layout.addLayout(ct_row)
-
-        ct2_row = QHBoxLayout()
-        self.lbl_ct2 = QLabel(tr("lbl_ct2_color", self.current_lang))
-        self.lbl_ct2.setProperty("class", "RowLabel")
-        self.btn_pick_ct2 = QPushButton(self.content_color_2)
-        self.btn_pick_ct2.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pick_ct2.clicked.connect(self._pick_content_color_2)
-        ct2_row.addWidget(self.lbl_ct2)
-        ct2_row.addStretch()
-        ct2_row.addWidget(self.btn_pick_ct2)
-        layout.addLayout(ct2_row)
-
-        ac_row = QHBoxLayout()
-        self.lbl_ac = QLabel(tr("lbl_ac_color", self.current_lang))
-        self.lbl_ac.setProperty("class", "RowLabel")
-        self.btn_pick_ac = QPushButton(self.accent_color)
-        self.btn_pick_ac.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pick_ac.clicked.connect(self._pick_accent_color)
-        ac_row.addWidget(self.lbl_ac)
-        ac_row.addStretch()
-        ac_row.addWidget(self.btn_pick_ac)
-        layout.addLayout(ac_row)
-
-        self.lbl_pre = QLabel(tr("lbl_quick_themes", self.current_lang))
-        self.lbl_pre.setStyleSheet("color: #9ca3af; font-size: 11px; font-weight: 700; text-transform: uppercase;")
-        layout.addWidget(self.lbl_pre)
-
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        self.theme_preset_btns = []
-        for i, (key, p_bg, p_ct, p_ct2) in enumerate(THEME_PRESETS):
-            btn = QPushButton(tr(key, self.current_lang))
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(
-                f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p_ct}, stop:1 {p_ct2}); "
-                f"color: #ffffff; border: 1px solid {_lighten_hex(p_ct, 1.4)}; "
-                f"border-radius: 6px; padding: 6px; font-size: 12px; font-weight: 600;"
-            )
-            btn.clicked.connect(lambda checked=False, b=p_bg, c=p_ct, c2=p_ct2: self._set_colors(b, c, self.accent_color, c2))
-            grid.addWidget(btn, i // 2, i % 2)
-            self.theme_preset_btns.append((btn, key))
-        layout.addLayout(grid)
-
-        layout.addStretch()
-
-        bot_row = QHBoxLayout()
-        self.btn_reset = QPushButton(tr("btn_reset", self.current_lang))
-        self.btn_reset.setProperty("class", "ActionBtn")
-        self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_reset.clicked.connect(
-            lambda: self._set_colors(DEFAULT_BG_COLOR, DEFAULT_CONTENT_COLOR, DEFAULT_ACCENT_COLOR, DEFAULT_CONTENT_COLOR_2)
-        )
-
-        self.btn_accept = QPushButton(tr("btn_accept", self.current_lang))
-        self.btn_accept.setProperty("class", "ActionBtn")
-        self.btn_accept.setStyleSheet("font-weight: 700; padding: 6px 20px;")
-        self.btn_accept.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_accept.clicked.connect(self._on_accept_clicked)
-
-        bot_row.addWidget(self.btn_reset)
-        bot_row.addStretch()
-        bot_row.addWidget(self.btn_accept)
-        layout.addLayout(bot_row)
-
-        self._update_swatch_buttons()
-
-    def _on_dock_mode_toggled(self, checked: bool):
-        self.dock_mode = bool(checked)
-        self.on_apply(self.bg_color, self.content_color, self.accent_color, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
-
-    def _on_optiscaler_toggled(self, checked: bool):
-        self.optiscaler_enabled = bool(checked)
-        self.on_apply(self.bg_color, self.content_color, self.accent_color, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
-
-    def _on_accept_clicked(self):
-        self.dock_mode = self.chk_dock_mode.isChecked()
-        self.optiscaler_enabled = self.chk_optiscaler_enabled.isChecked()
-        self.on_apply(self.bg_color, self.content_color, self.accent_color, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
-        self.accept()
-
-    def _update_swatch_buttons(self):
-        self.btn_pick_bg.setText(self.bg_color.upper())
-        self.btn_pick_bg.setStyleSheet(
-            f"background-color: {self.bg_color}; color: #ffffff; border: 1px solid #6b7280; "
-            f"border-radius: 6px; padding: 4px 10px; font-weight: 700;"
-        )
-        self.btn_pick_ct.setText(self.content_color.upper())
-        self.btn_pick_ct.setStyleSheet(
-            f"background-color: {self.content_color}; color: #ffffff; border: 1px solid #6b7280; "
-            f"border-radius: 6px; padding: 4px 10px; font-weight: 700;"
-        )
-        self.btn_pick_ct2.setText(self.content_color_2.upper())
-        self.btn_pick_ct2.setStyleSheet(
-            f"background-color: {self.content_color_2}; color: #ffffff; border: 1px solid #6b7280; "
-            f"border-radius: 6px; padding: 4px 10px; font-weight: 700;"
-        )
-        self.btn_pick_ac.setText(self.accent_color.upper())
-        self.btn_pick_ac.setStyleSheet(
-            f"background-color: {self.accent_color}; color: #ffffff; border: 1px solid #6b7280; "
-            f"border-radius: 6px; padding: 4px 10px; font-weight: 700;"
-        )
-
-    def _pick_bg_color(self):
-        c = QColorDialog.getColor(QColor(self.bg_color), self, tr("btn_color_pick_bg", self.current_lang))
-        if c.isValid():
-            self._set_colors(c.name(), self.content_color, self.accent_color, self.content_color_2)
-
-    def _pick_content_color(self):
-        c = QColorDialog.getColor(QColor(self.content_color), self, tr("btn_color_pick_ct", self.current_lang))
-        if c.isValid():
-            self._set_colors(self.bg_color, c.name(), self.accent_color, self.content_color_2)
-
-    def _pick_content_color_2(self):
-        c = QColorDialog.getColor(QColor(self.content_color_2), self, tr("btn_color_pick_ct2", self.current_lang))
-        if c.isValid():
-            self._set_colors(self.bg_color, self.content_color, self.accent_color, c.name())
-
-    def _pick_accent_color(self):
-        c = QColorDialog.getColor(QColor(self.accent_color), self, tr("btn_color_pick_ac", self.current_lang))
-        if c.isValid():
-            self._set_colors(self.bg_color, self.content_color, c.name(), self.content_color_2)
-
-    def _on_lang_changed(self, idx: int):
-        new_lang = self.cmb_lang.currentData()
-        if new_lang:
-            self.current_lang = new_lang
-            self.setWindowTitle(tr("settings_title", self.current_lang))
-            self.title_lbl.setText(tr("theme_custom_title", self.current_lang))
-            self.lbl_lang.setText(tr("lbl_language", self.current_lang))
-            self.chk_dock_mode.setText(tr("chk_dock_mode", self.current_lang))
-            self.lbl_dock_desc.setText(tr("chk_dock_mode_desc", self.current_lang))
-            self.chk_optiscaler_enabled.setText(tr("chk_optiscaler_enabled", self.current_lang))
-            self.lbl_bg.setText(tr("lbl_bg_color", self.current_lang))
-            self.lbl_ct.setText(tr("lbl_ct_color", self.current_lang))
-            if hasattr(self, "lbl_ct2"):
-                self.lbl_ct2.setText(tr("lbl_ct2_color", self.current_lang))
-            self.lbl_ac.setText(tr("lbl_ac_color", self.current_lang))
-            self.lbl_pre.setText(tr("lbl_quick_themes", self.current_lang))
-            for p_btn, p_key in getattr(self, "theme_preset_btns", []):
-                p_btn.setText(tr(p_key, self.current_lang))
-            self.btn_reset.setText(tr("btn_reset", self.current_lang))
-            self.btn_accept.setText(tr("btn_accept", self.current_lang))
-            self.on_apply(self.bg_color, self.content_color, self.accent_color, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
-
-    def _set_colors(self, bg: str, ct: str, ac: str, ct2: str = ""):
-        self.bg_color = bg
-        self.content_color = ct
-        self.content_color_2 = ct2 or _lighten_hex(ct, 1.15)
-        self.accent_color = ac
-        self._update_swatch_buttons()
-        self.on_apply(bg, ct, ac, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
-
-class AnimatedFanWidget(QWidget):
-    """Widget animado que dibuja un ventilador giratorio con aspas estilizadas y velocidad según RPM."""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(22, 22)
-        self._angle = 0.0
-        self._rpm = 0
-        self._step = 6.0
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._rotate_step)
-        self._timer.start(35)
-
-    def set_rpm(self, rpm: int):
-        self._rpm = max(0, int(rpm))
-        if self._rpm == 0:
-            self._step = 0.0
-        else:
-            self._step = max(3.0, min(24.0, 3.0 + (self._rpm / 7000.0) * 21.0))
-        self.update()
-
-    def _rotate_step(self):
-        if self._step > 0:
-            self._angle = (self._angle + self._step) % 360.0
-            self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        w = self.width()
-        h = self.height()
-        cx = w / 2.0
-        cy = h / 2.0
-
-        painter.save()
-        painter.translate(cx, cy)
-        painter.rotate(self._angle)
-
-        blade_color = QColor("#38bdf8") if self._rpm < 4000 else (QColor("#facc15") if self._rpm < 5500 else QColor("#ef4444"))
-        painter.setBrush(QBrush(blade_color))
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        r = min(w, h) / 2.0 - 2.0
-        for _ in range(4):
-            path = QPainterPath()
-            path.moveTo(0, 0)
-            path.quadTo(r * 0.7, -r * 0.35, r, 0)
-            path.quadTo(r * 0.5, r * 0.45, 0, 0)
-            painter.drawPath(path)
-            painter.rotate(90.0)
-
-        hub_color = QColor("#1e293b")
-        painter.setBrush(QBrush(hub_color))
-        painter.drawEllipse(QPointF(0, 0), 3.0, 3.0)
-        painter.restore()
-
-
-class DualStickRgbWidget(QWidget):
-    """
-    Renders the two Legion Go sticks at each end of the panel ('space-between'),
-    49x49px each, with the inner animated RGB halo (36px) and concave cap (29px)
-    running at 30% speed to match the real Legion Go controller LEDs.
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(66)
-        self.stick_pixmap = QPixmap(str(STICK_PATH)) if STICK_PATH.exists() else QPixmap()
-
-        self.enabled = False
-        self.mode = "SOLID"
-        self.hue = 0
-        self.brightness = 50
-        self.speed = 50
-
-        self._start_time = time.monotonic()
-        self._timer = QTimer(self)
-        self._timer.setInterval(33)
-        self._timer.timeout.connect(self.update)
-        self._timer.start()
-
-    def set_rgb_state(self, enabled: bool, mode: str, hue: int, brightness: int, speed: int):
-        self.enabled = bool(enabled)
-        self.mode = str(mode or "SOLID").upper()
-        self.hue = int(hue or 0) % 360
-        self.brightness = max(1, min(100, int(brightness or 50)))
-        self.speed = max(1, min(100, int(speed or 50)))
-        self.update()
-
-    def _duration_sec(self) -> float:
-        return max(0.6, 4.4 - (self.speed / 100.0) * 3.6) * 3.5
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-
-        w = self.width()
-        h = self.height()
-        stick_size = 49.0
-        y_center = h / 2.0
-        left_center = QPointF(18.0 + stick_size / 2.0, y_center)
-        right_center = QPointF(w - 18.0 - stick_size / 2.0, y_center)
-
-        for center in (left_center, right_center):
-            self._draw_single_stick(painter, center, stick_size)
-
-    def _draw_single_stick(self, painter: QPainter, center: QPointF, stick_size: float):
-        target_rect = QRectF(
-            center.x() - stick_size / 2.0,
-            center.y() - stick_size / 2.0,
-            stick_size,
-            stick_size,
-        )
-        if not self.stick_pixmap.isNull():
-            path = QPainterPath()
-            path.addEllipse(target_rect)
-            painter.save()
-            painter.setClipPath(path)
-            painter.drawPixmap(target_rect.toRect(), self.stick_pixmap)
-            painter.restore()
-        else:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(55, 55, 55))
-            painter.drawEllipse(target_rect)
-
-        if not self.enabled:
-            return
-
-        elapsed = time.monotonic() - self._start_time
-        dur = self._duration_sec()
-        phase = (elapsed % dur) / dur
-        norm_b = max(0.18, min(1.0, self.brightness / 100.0))
-
-        halo_radius = 18.0
-        scale = 1.0
-        alpha = norm_b
-
-        if self.mode == "PULSE":
-            wave = 0.5 * (1.0 - math.cos(2.0 * math.pi * phase))
-            min_a = max(0.12, norm_b * 0.18)
-            alpha = min_a + (norm_b - min_a) * wave
-            scale = 0.92 + (1.04 - 0.92) * wave
-
-        curr_radius = halo_radius * scale
-
-        painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        if self.mode == "SPIRAL":
-            angle_deg = -phase * 360.0
-            grad = QConicalGradient(center, angle_deg)
-            for stop, h_deg in [
-                (0.0, 0),
-                (1 / 6, 60),
-                (2 / 6, 120),
-                (3 / 6, 180),
-                (4 / 6, 240),
-                (5 / 6, 300),
-                (1.0, 360),
-            ]:
-                c = QColor.fromHslF((h_deg % 360) / 360.0, 1.0, 0.55, alpha)
-                grad.setColorAt(stop, c)
-
-            glow_grad = QRadialGradient(center, curr_radius + 4.0)
-            glow_grad.setColorAt(0.7, QColor(255, 255, 255, int(alpha * 110)))
-            glow_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
-            painter.setBrush(QBrush(glow_grad))
-            painter.drawEllipse(center, curr_radius + 4.0, curr_radius + 4.0)
-
-            painter.setBrush(QBrush(grad))
-            painter.drawEllipse(center, curr_radius, curr_radius)
-        else:
-            if self.mode == "DYNAMIC":
-                curr_hue = (phase * 360.0) % 360.0
-            else:
-                curr_hue = float(self.hue)
-
-            main_color = QColor.fromHslF(curr_hue / 360.0, 1.0, 0.55, alpha)
-            glow_color = QColor.fromHslF(curr_hue / 360.0, 1.0, 0.55, alpha * 0.55)
-            transparent_color = QColor.fromHslF(curr_hue / 360.0, 1.0, 0.55, 0.0)
-
-            glow_r = curr_radius + 3.0 + norm_b * 4.0
-            glow_grad = QRadialGradient(center, glow_r)
-            glow_grad.setColorAt(0.0, main_color)
-            glow_grad.setColorAt(curr_radius / glow_r, main_color)
-            glow_grad.setColorAt(min(0.95, (curr_radius + 2.0) / glow_r), glow_color)
-            glow_grad.setColorAt(1.0, transparent_color)
-
-            painter.setBrush(QBrush(glow_grad))
-            painter.drawEllipse(center, glow_r, glow_r)
-
-        painter.restore()
-
-        cap_radius = 14.5
-        cap_grad = QRadialGradient(center, cap_radius)
-        cap_grad.setColorAt(0.0, QColor(22, 22, 22, 242))
-        cap_grad.setColorAt(0.76, QColor(28, 28, 28, 230))
-        cap_grad.setColorAt(1.0, QColor(30, 30, 30, 0))
-        painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(cap_grad))
-        painter.drawEllipse(center, cap_radius, cap_radius)
-        painter.restore()
-
-
-
-REMAP_OPTIONS = [
-    ("remap_disabled", "DISABLED"),
-    ("A", "A"),
-    ("B", "B"),
-    ("X", "X"),
-    ("Y", "Y"),
-    ("remap_lb", "LEFT_BUMPER"),
-    ("remap_lt", "LEFT_TRIGGER"),
-    ("remap_rb", "RIGHT_BUMPER"),
-    ("remap_rt", "RIGHT_TRIGGER"),
-    ("remap_l3", "LEFT_STICK_CLICK"),
-    ("remap_r3", "RIGHT_STICK_CLICK"),
-    ("remap_dpad_up", "DPAD_UP"),
-    ("remap_dpad_down", "DPAD_DOWN"),
-    ("remap_dpad_left", "DPAD_LEFT"),
-    ("remap_dpad_right", "DPAD_RIGHT"),
-    ("remap_view", "VIEW"),
-    ("remap_menu", "MENU"),
-]
-
-RGB_MODES = ["SOLID", "DYNAMIC", "PULSE", "SPIRAL"]
-CHARGE_LIMIT_STEPS = [70, 75, 80, 85, 90, 95]
-FAN_TEMPS = ["10", "20", "30", "40", "50", "60", "70", "80", "90", "100"]
-DEFAULT_FAN_VALUES = {
-    "10": 5,
-    "20": 5,
-    "30": 5,
-    "40": 10,
-    "50": 15,
-    "60": 35,
-    "70": 70,
-    "80": 80,
-    "90": 95,
-    "100": 100,
-}
-
-
-class DockHandle(QFrame):
-    def __init__(self, parent, on_click):
-        super().__init__(parent)
-        self.setObjectName("DockHandle")
-        self.setFixedSize(54, 150)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.on_click = on_click
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 8, 4, 8)
-        layout.setSpacing(4)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.arrow_lbl = QLabel("‹")
-        self.arrow_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.arrow_lbl.setStyleSheet("color: #ffffff; font-size: 26px; font-weight: 800; background: transparent;")
-        layout.addWidget(self.arrow_lbl)
-
-        self.hint_lbl = QLabel("LeGO")
-        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hint_lbl.setStyleSheet("color: #9ca3af; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; background: transparent;")
-        layout.addWidget(self.hint_lbl)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            if callable(self.on_click):
-                self.on_click()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-
-
-class ControllerShortcutThread(QThread):
-    shortcut_triggered = pyqtSignal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._running = True
-        self.enabled = True
-
-    def stop(self):
-        self._running = False
-
-    def run(self):
-        try:
-            import evdev
-            import select
-        except ImportError:
-            return
-
-        last_trigger_time = 0.0
-
-        while self._running:
-            devices = {}
-            try:
-                for path in evdev.list_devices():
-                    try:
-                        d = evdev.InputDevice(path)
-                        caps = d.capabilities()
-                        key_caps = caps.get(evdev.ecodes.EV_KEY, [])
-                        if evdev.ecodes.BTN_MODE in key_caps or evdev.ecodes.BTN_SELECT in key_caps:
-                            devices[d.fd] = d
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-
-            if not devices:
-                self.msleep(1500)
-                continue
-
-            while self._running:
-                try:
-                    r, _, _ = select.select(list(devices.keys()), [], [], 1.0)
-                    if not r:
-                        break
-
-                    for fd in r:
-                        dev = devices.get(fd)
-                        if not dev:
-                            continue
-                        try:
-                            for ev in dev.read():
-                                if ev.type == evdev.ecodes.EV_KEY and ev.value == 1:
-                                    if ev.code in (evdev.ecodes.BTN_MODE, evdev.ecodes.BTN_SELECT):
-                                        now = time.time()
-                                        if self.enabled and (now - last_trigger_time > 0.4):
-                                            last_trigger_time = now
-                                            self.shortcut_triggered.emit()
-                        except (OSError, IOError):
-                            devices.pop(fd, None)
-                            break
-                except Exception:
-                    break
 
 
 
@@ -1423,7 +139,7 @@ class LeGOSuiteMainWindow(QMainWindow):
         self.ui_language = "es"
         self._auto_rotate_active = False
 
-        self.setWindowTitle("LeGO Suite v0.351")
+        self.setWindowTitle(f"LeGO Suite v{APP_VERSION}")
         self.resize(430, 660)
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
@@ -1445,19 +161,18 @@ class LeGOSuiteMainWindow(QMainWindow):
 
         self.refresh_from_backend(force=True)
 
-        self._sync_timer = QTimer(self)
-        self._sync_timer.setInterval(1500)
-        self._sync_timer.timeout.connect(self._check_external_sync)
-        self._sync_timer.start()
+        self._setup_file_watcher()
 
-        self._charge_watcher_timer = QTimer(self)
-        self._charge_watcher_timer.setInterval(10000)
-        self._charge_watcher_timer.timeout.connect(self._enforce_charge_limit_tick)
-        self._charge_watcher_timer.start()
-        self._temp_timer = QTimer(self)
-        self._temp_timer.setInterval(2000)
-        self._temp_timer.timeout.connect(self._update_live_temps_and_fan)
-        self._temp_timer.start()
+        self._telemetry_thread = TelemetryMonitorThread(self.backend, self)
+        self._telemetry_thread.telemetry_ready.connect(self._apply_telemetry_payload)
+        self._telemetry_thread.ui_visible = self.isVisible() and not self.is_collapsed
+        self._telemetry_thread.thermal_safety_enabled = (
+            hasattr(self, "chk_thermal_safety") and self.chk_thermal_safety.isChecked()
+        )
+        self._telemetry_thread.charge_limit_enabled = (
+            hasattr(self, "chk_charge_limit") and self.chk_charge_limit.isChecked()
+        )
+        self._telemetry_thread.start()
 
         self._controller_thread = ControllerShortcutThread(self)
         self._controller_thread.shortcut_triggered.connect(self.toggle_slide_panel)
@@ -1477,7 +192,6 @@ class LeGOSuiteMainWindow(QMainWindow):
 
     def _inject_hwdb_sensor(self):
         """Install hwdb sensor file as root via pkexec (native KDE polkit dialog)."""
-        script_path = Path("/tmp/lego_install_sensor_root.sh")
         script_content = (
             "#!/usr/bin/env bash\n"
             "set -e\n"
@@ -1488,14 +202,24 @@ class LeGOSuiteMainWindow(QMainWindow):
             "systemctl restart iio-sensor-proxy || true\n"
         )
         try:
-            script_path.write_text(script_content, encoding="utf-8")
-            script_path.chmod(0o755)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                prefix="lego_install_sensor_",
+                suffix=".sh",
+                delete=False,
+            ) as tmp:
+                tmp.write(script_content)
+                script_path = Path(tmp.name)
+            script_path.chmod(0o700)
+            self._sensor_temp_script = script_path
         except Exception as e:
             QMessageBox.warning(self, "LeGO Suite", f"Error: {e}")
             return
 
+        self._sensor_done_handled = False
         self.btn_inject_hwdb.setEnabled(False)
-        self.btn_inject_hwdb.setText("..." )
+        self.btn_inject_hwdb.setText("...")
         self._sensor_proc = QProcess(self)
         self._sensor_proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self._sensor_proc.finished.connect(self._on_sensor_install_finished)
@@ -1503,8 +227,16 @@ class LeGOSuiteMainWindow(QMainWindow):
         self._sensor_proc.start("pkexec", ["/usr/bin/bash", str(script_path)])
 
     def _on_sensor_install_finished(self, exit_code, _status=None):
-        if getattr(self, "_sensor_done_handled", False) and exit_code == -1:
+        if getattr(self, "_sensor_done_handled", False):
             return
+        self._sensor_done_handled = True
+        tmp_script = getattr(self, "_sensor_temp_script", None)
+        if tmp_script:
+            try:
+                Path(tmp_script).unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._sensor_temp_script = None
         out = ""
         try:
             out = bytes(self._sensor_proc.readAll()).decode("utf-8", "ignore").strip()
@@ -1729,7 +461,7 @@ class LeGOSuiteMainWindow(QMainWindow):
 
         if hasattr(self, "version_label"):
             mode_txt = tr("status_decky_rpc" if self.backend.rpc_available else "status_local_sync", lang)
-            self.version_label.setText(f"Version 0.351 • {mode_txt}")
+            self.version_label.setText(f"Version {APP_VERSION} • {mode_txt}")
         if hasattr(self, "tray") and hasattr(self, "slider_tdp"):
             tdp_val = self.slider_tdp.value()
             c_val = getattr(self, "_last_charge_limit_val", 80)
@@ -1807,7 +539,7 @@ class LeGOSuiteMainWindow(QMainWindow):
             logo_label.setStyleSheet("font-size: 22px; font-weight: 800; background: transparent;")
         logo_box.addWidget(logo_label)
 
-        self.version_label = QLabel("Version 0.351 • Sincronizado")
+        self.version_label = QLabel(f"Version {APP_VERSION} • Sincronizado")
         self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.version_label.setStyleSheet(
             "color: #9ca3af; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; background: transparent;"
@@ -1840,9 +572,6 @@ class LeGOSuiteMainWindow(QMainWindow):
         self.btn_close.setProperty("class", "WindowCtrlBtn")
         self.btn_close.setFixedSize(28, 28)
         self.btn_close.setToolTip(tr("btn_close", self.ui_language))
-        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.clicked.connect(self._slide_out)
-        win_ctrls.addWidget(self.btn_close)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close.clicked.connect(self._slide_out)
         win_ctrls.addWidget(self.btn_close)
@@ -2840,26 +1569,16 @@ class LeGOSuiteMainWindow(QMainWindow):
 
     def _set_skip_taskbar(self, skip: bool):
         """
-        Dynamically hides or shows the window icon in KDE Plasma's Task Manager
-        (gestor de tareas) via X11 EWMH _NET_WM_STATE_SKIP_TASKBAR.
+        Dynamically hides or shows the window icon in KDE Plasma's Task Manager:
+        uses KWin D-Bus Scripting natively on Wayland, and X11 EWMH xprop on X11/XWayland.
         """
         try:
-            win_id = str(int(self.winId()))
-            if win_id and win_id != "0":
-                if skip:
-                    subprocess.run(
-                        ["xprop", "-id", win_id, "-f", "_NET_WM_STATE", "32a", "-set", "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                    )
-                else:
-                    subprocess.run(
-                        ["xprop", "-id", win_id, "-remove", "_NET_WM_STATE"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                    )
+            win_id = str(int(self.winId())) if not is_wayland_platform() else ""
+            threading.Thread(
+                target=set_window_skip_taskbar,
+                args=(win_id, bool(skip)),
+                daemon=True,
+            ).start()
         except Exception:
             pass
 
@@ -2904,7 +1623,16 @@ class LeGOSuiteMainWindow(QMainWindow):
                 self.dock_handle.setGeometry(0, 0, handle_w, handle_h)
                 self.dock_handle.show()
             self.setGeometry(dock_x, dock_y, handle_w, handle_h)
-            self._set_skip_taskbar(True)
+            if is_wayland_platform():
+                threading.Thread(
+                    target=kwin_configure_window,
+                    kwargs={"x": dock_x, "y": dock_y, "w": handle_w, "h": handle_h, "skip_taskbar": True, "keep_above": True},
+                    daemon=True,
+                ).start()
+            else:
+                self._set_skip_taskbar(True)
+            if hasattr(self, "_telemetry_thread"):
+                self._telemetry_thread.ui_visible = False
 
         self._anim_dock.finished.connect(_on_collapse_done)
         self._anim_dock.start()
@@ -2955,8 +1683,16 @@ class LeGOSuiteMainWindow(QMainWindow):
             self.setGeometry(expanded_x, target_y, panel_w, panel_h)
             if hasattr(self, "window_frame"):
                 self.window_frame.setGeometry(0, 0, panel_w, panel_h)
+            if is_wayland_platform():
+                threading.Thread(
+                    target=kwin_configure_window,
+                    kwargs={"x": expanded_x, "y": target_y, "w": panel_w, "h": panel_h, "skip_taskbar": False, "keep_above": True},
+                    daemon=True,
+                ).start()
             self.raise_()
             self.activateWindow()
+            if hasattr(self, "_telemetry_thread"):
+                self._telemetry_thread.ui_visible = True
 
         self._anim_dock.finished.connect(_on_expand_done)
         self._anim_dock.start()
@@ -2983,11 +1719,23 @@ class LeGOSuiteMainWindow(QMainWindow):
         if not getattr(self, "_initial_pos_set", False):
             self._initial_pos_set = True
             self._position_top_right()
+        if hasattr(self, "_telemetry_thread"):
+            self._telemetry_thread.ui_visible = not getattr(self, "is_collapsed", False)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if hasattr(self, "_telemetry_thread"):
+            self._telemetry_thread.ui_visible = False
 
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             if event.position().y() <= 85:
+                if is_wayland_platform():
+                    wh = self.windowHandle()
+                    if wh is not None and wh.startSystemMove():
+                        event.accept()
+                        return
                 self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
                 event.accept()
                 return
@@ -3016,6 +1764,18 @@ class LeGOSuiteMainWindow(QMainWindow):
         self.setGeometry(target_x, target_y, panel_w, panel_h)
         if hasattr(self, "window_frame"):
             self.window_frame.setGeometry(0, 0, panel_w, panel_h)
+        if is_wayland_platform():
+            threading.Thread(
+                target=kwin_configure_window,
+                kwargs={
+                    "x": target_x,
+                    "y": target_y,
+                    "w": panel_w,
+                    "h": panel_h,
+                    "keep_above": True,
+                },
+                daemon=True,
+            ).start()
 
     def toggle_slide_panel(self):
         """
@@ -3087,7 +1847,7 @@ class LeGOSuiteMainWindow(QMainWindow):
             pix.fill(QColor("#000000"))
             self.tray.setIcon(QIcon(pix))
 
-        self.tray.setToolTip("LeGO Suite v0.351")
+        self.tray.setToolTip(f"LeGO Suite v{APP_VERSION}")
 
         menu = QMenu()
         menu.setStyleSheet(
@@ -3168,11 +1928,16 @@ class LeGOSuiteMainWindow(QMainWindow):
             )
 
     def _quit_app(self):
+        for t_attr in ("_telemetry_thread", "_controller_thread"):
+            t = getattr(self, t_attr, None)
+            if t and t.isRunning():
+                t.stop()
+                t.wait(1200)
         self.tray.hide()
         QApplication.quit()
 
     def _autostart_path(self) -> Path:
-        return Path.home() / ".config" / "autostart" / "lego-suite-desktop.desktop"
+        return get_real_user_home() / ".config" / "autostart" / "lego-suite-desktop.desktop"
 
     def _is_autostart_enabled(self) -> bool:
         return self._autostart_path().exists()
@@ -3192,6 +1957,12 @@ class LeGOSuiteMainWindow(QMainWindow):
                 f"Categories=Utility;HardwareSettings;\n",
                 encoding="utf-8",
             )
+            if os.geteuid() == 0:
+                try:
+                    _, uid, gid = get_real_user_info()
+                    os.chown(p, uid, gid)
+                except Exception:
+                    pass
         else:
             if p.exists():
                 p.unlink()
@@ -3204,6 +1975,37 @@ class LeGOSuiteMainWindow(QMainWindow):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
+    def _setup_file_watcher(self):
+        self._fs_watcher = QFileSystemWatcher(self)
+        self._fs_sync_debounce = QTimer(self)
+        self._fs_sync_debounce.setSingleShot(True)
+        self._fs_sync_debounce.setInterval(250)
+        self._fs_sync_debounce.timeout.connect(self._check_external_sync)
+        self._fs_watcher.directoryChanged.connect(lambda _p: self._fs_sync_debounce.start())
+        self._fs_watcher.fileChanged.connect(self._on_watched_file_changed)
+        self._refresh_watched_paths()
+
+    def _refresh_watched_paths(self):
+        if not hasattr(self, "_fs_watcher"):
+            return
+        targets = []
+        if SETTINGS_DIR.exists():
+            targets.append(str(SETTINGS_DIR))
+        for f in (SETTINGS_FILE, TDP_FILE):
+            if f.exists():
+                targets.append(str(f))
+        existing = set(self._fs_watcher.files()) | set(self._fs_watcher.directories())
+        for t in targets:
+            if t not in existing:
+                try:
+                    self._fs_watcher.addPath(t)
+                except Exception:
+                    pass
+
+    def _on_watched_file_changed(self, path: str):
+        self._refresh_watched_paths()
+        self._fs_sync_debounce.start()
+
     def _check_external_sync(self):
         try:
             mtime = 0.0
@@ -3213,13 +2015,6 @@ class LeGOSuiteMainWindow(QMainWindow):
                 mtime = max(mtime, TDP_FILE.stat().st_mtime)
             if mtime > self._last_mtime:
                 self.refresh_from_backend(force=False)
-        except Exception:
-            pass
-
-    def _enforce_charge_limit_tick(self):
-        try:
-            if self.chk_charge_limit.isChecked():
-                self.backend.call("set_charge_limit", True, 80)
         except Exception:
             pass
 
@@ -3294,7 +2089,7 @@ class LeGOSuiteMainWindow(QMainWindow):
                     self._update_ui_texts()
 
             mode_txt = tr("status_decky_rpc" if self.backend.rpc_available else "status_local_sync", self.ui_language)
-            self.version_label.setText(f"Version 0.351 • {mode_txt}")
+            self.version_label.setText(f"Version {APP_VERSION} • {mode_txt}")
 
             current_mode = str(s.get("tdpMode", "custom")).lower()
             if hasattr(self, "tdp_mode_buttons"):
@@ -3353,13 +2148,18 @@ class LeGOSuiteMainWindow(QMainWindow):
             c_val = 80
             self.chk_charge_limit.setChecked(c_enabled)
             self.chk_charge_limit.setText(tr("chk_charge_limit", self.ui_language))
+            if hasattr(self, "_telemetry_thread"):
+                self._telemetry_thread.charge_limit_enabled = c_enabled
 
             fan_enabled = bool(s.get("customFanCurvesEnabled", False))
             self.chk_fan_enabled.setChecked(fan_enabled)
             self.fan_controls_container.setVisible(fan_enabled)
             fan_prof = (s.get("fan") or {}).get("default") or {}
             self.chk_full_fan.setChecked(bool(fan_prof.get("fullFanSpeedEnabled", False)))
-            self.chk_thermal_safety.setChecked(bool(fan_prof.get("thermalSafetyEnabled", False)))
+            thermal_safety_on = bool(fan_prof.get("thermalSafetyEnabled", False))
+            self.chk_thermal_safety.setChecked(thermal_safety_on)
+            if hasattr(self, "_telemetry_thread"):
+                self._telemetry_thread.thermal_safety_enabled = thermal_safety_on
             for temp in FAN_TEMPS:
                 spd = int(fan_prof.get(temp, DEFAULT_FAN_VALUES[temp]))
                 spd = max(5, min(115, round(spd / 5) * 5))
@@ -3485,110 +2285,66 @@ class LeGOSuiteMainWindow(QMainWindow):
         finally:
             self._updating_ui = False
 
-    def _update_live_temps_and_fan(self):
+    def _apply_telemetry_payload(self, payload: dict):
         try:
+            temps = payload.get("temps")
+            if not isinstance(temps, dict):
+                return
             is_full_fan = hasattr(self, "chk_full_fan") and self.chk_full_fan.isChecked()
-            temps = self.backend.call("get_temperatures")
-            if isinstance(temps, dict):
-                cpu_t = temps.get("cpu")
-                gpu_t = temps.get("gpu")
-                rpm_v = temps.get("rpm")
+            cpu_t = temps.get("cpu")
+            gpu_t = temps.get("gpu")
+            rpm_v = temps.get("rpm")
 
-                if is_full_fan and (rpm_v is None or int(rpm_v) < 6000):
-                    rpm_v = 6500
+            if is_full_fan and (rpm_v is None or int(rpm_v) < 6000):
+                rpm_v = 6500
 
-                is_thermal_safety = hasattr(self, "chk_thermal_safety") and self.chk_thermal_safety.isChecked()
-                temp_candidates = [float(t) for t in (cpu_t, gpu_t) if t is not None]
-                if is_thermal_safety and not is_full_fan and temp_candidates:
-                    t_max = max(temp_candidates)
-                    if t_max > 80.0 and not getattr(self, "_thermal_safety_active", False):
-                        self._thermal_safety_active = True
-                        self._set_thermal_safety_full_fan(True)
-                    elif t_max <= 75.0 and getattr(self, "_thermal_safety_active", False):
-                        self._thermal_safety_active = False
-                        self._set_thermal_safety_full_fan(False)
+            is_thermal_safety = hasattr(self, "chk_thermal_safety") and self.chk_thermal_safety.isChecked()
+            temp_candidates = [float(t) for t in (cpu_t, gpu_t) if t is not None]
+            if is_thermal_safety and not is_full_fan and temp_candidates:
+                t_max = max(temp_candidates)
+                if t_max > 80.0 and not getattr(self, "_thermal_safety_active", False):
+                    self._thermal_safety_active = True
+                    threading.Thread(target=self._set_thermal_safety_full_fan, args=(True,), daemon=True).start()
+                elif t_max <= 75.0 and getattr(self, "_thermal_safety_active", False):
+                    self._thermal_safety_active = False
+                    threading.Thread(target=self._set_thermal_safety_full_fan, args=(False,), daemon=True).start()
 
-                if cpu_t is not None and hasattr(self, "lbl_cpu_temp_val"):
-                    t_val = float(cpu_t)
-                    color = "#38bdf8" if t_val < 60 else ("#facc15" if t_val < 75 else "#ef4444")
-                    bg_color = "rgba(56, 189, 248, 0.12)" if t_val < 60 else ("rgba(250, 204, 21, 0.12)" if t_val < 75 else "rgba(239, 68, 68, 0.15)")
-                    self.lbl_cpu_temp_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
-                    self.lbl_cpu_temp_val.setText(f"{t_val:.1f} °C")
+            if cpu_t is not None and hasattr(self, "lbl_cpu_temp_val"):
+                t_val = float(cpu_t)
+                color = "#38bdf8" if t_val < 60 else ("#facc15" if t_val < 75 else "#ef4444")
+                bg_color = "rgba(56, 189, 248, 0.12)" if t_val < 60 else ("rgba(250, 204, 21, 0.12)" if t_val < 75 else "rgba(239, 68, 68, 0.15)")
+                self.lbl_cpu_temp_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
+                self.lbl_cpu_temp_val.setText(f"{t_val:.1f} °C")
 
-                if gpu_t is not None and hasattr(self, "lbl_gpu_temp_val"):
-                    t_val = float(gpu_t)
-                    color = "#38bdf8" if t_val < 60 else ("#facc15" if t_val < 75 else "#ef4444")
-                    bg_color = "rgba(56, 189, 248, 0.12)" if t_val < 60 else ("rgba(250, 204, 21, 0.12)" if t_val < 75 else "rgba(239, 68, 68, 0.15)")
-                    self.lbl_gpu_temp_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
-                    self.lbl_gpu_temp_val.setText(f"{t_val:.1f} °C")
+            if gpu_t is not None and hasattr(self, "lbl_gpu_temp_val"):
+                t_val = float(gpu_t)
+                color = "#38bdf8" if t_val < 60 else ("#facc15" if t_val < 75 else "#ef4444")
+                bg_color = "rgba(56, 189, 248, 0.12)" if t_val < 60 else ("rgba(250, 204, 21, 0.12)" if t_val < 75 else "rgba(239, 68, 68, 0.15)")
+                self.lbl_gpu_temp_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
+                self.lbl_gpu_temp_val.setText(f"{t_val:.1f} °C")
 
-                if rpm_v is not None:
-                    val_rpm = int(rpm_v)
-                    if hasattr(self, "fan_anim_widget"):
-                        self.fan_anim_widget.set_rpm(val_rpm)
-                    if hasattr(self, "lbl_fan_rpm_val"):
-                        color = "#38bdf8" if val_rpm < 4000 else ("#facc15" if val_rpm < 5500 else "#ef4444")
-                        bg_color = "rgba(56, 189, 248, 0.12)" if val_rpm < 4000 else ("rgba(250, 204, 21, 0.12)" if val_rpm < 5500 else "rgba(239, 68, 68, 0.15)")
-                        self.lbl_fan_rpm_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
-                        self.lbl_fan_rpm_val.setText(f"{val_rpm} RPM")
+            if rpm_v is not None:
+                val_rpm = int(rpm_v)
+                if hasattr(self, "fan_anim_widget"):
+                    self.fan_anim_widget.set_rpm(val_rpm)
+                if hasattr(self, "lbl_fan_rpm_val"):
+                    color = "#38bdf8" if val_rpm < 4000 else ("#facc15" if val_rpm < 5500 else "#ef4444")
+                    bg_color = "rgba(56, 189, 248, 0.12)" if val_rpm < 4000 else ("rgba(250, 204, 21, 0.12)" if val_rpm < 5500 else "rgba(239, 68, 68, 0.15)")
+                    self.lbl_fan_rpm_val.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
+                    self.lbl_fan_rpm_val.setText(f"{val_rpm} RPM")
 
-                cpu_pct, gpu_pct, ram_pct = self._read_system_resources()
-                for attr, val in (("lbl_cpu_usage_val", cpu_pct), ("lbl_gpu_usage_val", gpu_pct), ("lbl_ram_usage_val", ram_pct)):
-                    if val is not None and hasattr(self, attr):
-                        lbl = getattr(self, attr)
-                        color = "#38bdf8" if val < 60 else ("#facc15" if val < 85 else "#ef4444")
-                        bg_color = "rgba(56, 189, 248, 0.12)" if val < 60 else ("rgba(250, 204, 21, 0.12)" if val < 85 else "rgba(239, 68, 68, 0.15)")
-                        lbl.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
-                        lbl.setText(f"{val:.0f}%")
+            cpu_pct = payload.get("cpu_pct")
+            gpu_pct = payload.get("gpu_pct")
+            ram_pct = payload.get("ram_pct")
+            for attr, val in (("lbl_cpu_usage_val", cpu_pct), ("lbl_gpu_usage_val", gpu_pct), ("lbl_ram_usage_val", ram_pct)):
+                if val is not None and hasattr(self, attr):
+                    lbl = getattr(self, attr)
+                    color = "#38bdf8" if val < 60 else ("#facc15" if val < 85 else "#ef4444")
+                    bg_color = "rgba(56, 189, 248, 0.12)" if val < 60 else ("rgba(250, 204, 21, 0.12)" if val < 85 else "rgba(239, 68, 68, 0.15)")
+                    lbl.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 12px; background: {bg_color}; padding: 2px 6px; border-radius: 5px;")
+                    lbl.setText(f"{val:.0f}%")
         except Exception:
             pass
-
-    def _read_system_resources(self):
-        cpu_pct = None
-        gpu_pct = None
-        ram_pct = None
-        try:
-            with open("/proc/stat", "r") as f:
-                parts = f.readline().split()
-                if len(parts) >= 5 and parts[0] == "cpu":
-                    vals = [int(x) for x in parts[1:8]]
-                    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
-                    total = sum(vals)
-                    prev = getattr(self, "_prev_cpu_times", None)
-                    self._prev_cpu_times = (idle, total)
-                    if prev is not None:
-                        d_total = total - prev[1]
-                        d_idle = idle - prev[0]
-                        if d_total > 0:
-                            cpu_pct = max(0.0, min(100.0, 100.0 * (d_total - d_idle) / d_total))
-        except Exception:
-            pass
-
-        try:
-            for p in glob.glob("/sys/class/drm/card*/device/gpu_busy_percent"):
-                with open(p, "r") as f:
-                    gpu_pct = float(f.read().strip())
-                    break
-        except Exception:
-            pass
-
-        try:
-            mem_total = None
-            mem_avail = None
-            with open("/proc/meminfo", "r") as f:
-                for line in f:
-                    if line.startswith("MemTotal:"):
-                        mem_total = int(line.split()[1])
-                    elif line.startswith("MemAvailable:"):
-                        mem_avail = int(line.split()[1])
-                    if mem_total is not None and mem_avail is not None:
-                        break
-            if mem_total and mem_avail is not None:
-                ram_pct = max(0.0, min(100.0, 100.0 * (mem_total - mem_avail) / mem_total))
-        except Exception:
-            pass
-
-        return cpu_pct, gpu_pct, ram_pct
 
 
     def _on_tdp_mode_selected(self, mode: str):
@@ -3712,6 +2468,8 @@ class LeGOSuiteMainWindow(QMainWindow):
     def _on_charge_limit_toggled(self, checked: bool):
         if self._updating_ui:
             return
+        if hasattr(self, "_telemetry_thread"):
+            self._telemetry_thread.charge_limit_enabled = bool(checked)
         self.chk_charge_limit.setText(tr("chk_charge_limit", self.ui_language))
         self.backend.call("set_charge_limit", checked, 80)
         self._mark_saved()
@@ -3741,9 +2499,11 @@ class LeGOSuiteMainWindow(QMainWindow):
     def _on_thermal_safety_toggled(self, checked: bool):
         if self._updating_ui:
             return
+        if hasattr(self, "_telemetry_thread"):
+            self._telemetry_thread.thermal_safety_enabled = bool(checked)
         if not checked and getattr(self, "_thermal_safety_active", False):
             self._thermal_safety_active = False
-            self._set_thermal_safety_full_fan(False)
+            threading.Thread(target=self._set_thermal_safety_full_fan, args=(False,), daemon=True).start()
         self._on_fan_curve_commit()
 
     def _set_thermal_safety_full_fan(self, enable: bool):
@@ -3959,12 +2719,13 @@ class LeGOSuiteMainWindow(QMainWindow):
         for cmb in self.remap_combos.values():
             cmb.setEnabled(remap_on)
 
+        existing_ctrl = (self.settings_cache.get("controller") or {}).get("default") or {}
         prof = {
             "TOUCHPAD": self.chk_touchpad.isChecked(),
             "GUIDE_SHORTCUT": self.chk_guide_shortcut.isChecked() if hasattr(self, "chk_guide_shortcut") else True,
             "RUMBLE": self.cmb_rumble.currentData() or "MEDIUM",
-            "LEFT_GYRO": "DISABLED",
-            "RIGHT_GYRO": "DISABLED",
+            "LEFT_GYRO": existing_ctrl.get("LEFT_GYRO", "DISABLED"),
+            "RIGHT_GYRO": existing_ctrl.get("RIGHT_GYRO", "DISABLED"),
         }
         for btn_code, cmb in self.remap_combos.items():
             prof[btn_code] = cmb.currentData() or "DISABLED"
@@ -4025,25 +2786,34 @@ def ensure_single_instance(show_callback):
 
 
 def main():
+    backend = BackendClient()
     if os.geteuid() != 0 and "--no-elevate" not in sys.argv:
-        try:
-            env_args = []
-            for var in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "QT_QPA_PLATFORM"):
-                val = os.environ.get(var)
-                if val:
-                    env_args.append(f"{var}={val}")
-            cmd = ["pkexec", "env", *env_args, sys.executable, os.path.abspath(__file__), *sys.argv[1:], "--no-elevate"]
-            os.execvp("pkexec", cmd)
-        except Exception as e:
-            print(f"[LeGO Suite Desktop] pkexec elevation warning: {e}")
+        # Si el servidor RPC de Decky ya responde con privilegios, no necesitamos elevar toda la GUI como root.
+        if not backend.probe_rpc(timeout=0.5):
+            try:
+                env_args = []
+                for var in (
+                    "DISPLAY",
+                    "XAUTHORITY",
+                    "WAYLAND_DISPLAY",
+                    "XDG_RUNTIME_DIR",
+                    "DBUS_SESSION_BUS_ADDRESS",
+                    "QT_QPA_PLATFORM",
+                ):
+                    val = os.environ.get(var)
+                    if val:
+                        env_args.append(f"{var}={val}")
+                cmd = ["pkexec", "env", *env_args, sys.executable, os.path.abspath(__file__), *sys.argv[1:], "--no-elevate"]
+                os.execvp("pkexec", cmd)
+            except Exception as e:
+                print(f"[LeGO Suite Desktop] pkexec elevation warning: {e}")
 
     app = QApplication(sys.argv)
     app.setApplicationName("LeGO Suite")
-    app.setApplicationVersion("0.351")
+    app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName("lego-suite-desktop")
     app.setQuitOnLastWindowClosed(False)
 
-    backend = BackendClient()
     win = LeGOSuiteMainWindow(backend)
 
     _srv, _tmr = ensure_single_instance(win._slide_in)

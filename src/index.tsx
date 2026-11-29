@@ -14,6 +14,8 @@ import { cleanupAction, setInitialState } from "./redux-modules/extraActions";
 import { fetchPowerControlInfo } from "./redux-modules/thunks";
 import AppContainer from "./App";
 import { initializePollingStore } from "./redux-modules/pollingMiddleware";
+import { fetchInstalledGamesCached, checkFGModPath } from "./optiscaler/api";
+import { primeOptiscalerFgmodStatus } from "./optiscaler/OptiscalerInjectorTab";
 import logo from "../assets/Icon.png";
 
 export default definePlugin(() => {
@@ -30,6 +32,17 @@ export default definePlugin(() => {
     );
     store.dispatch(setInitialState(results));
     store.dispatch(fetchPowerControlInfo());
+
+    if (results.optiscalerEnabled !== false) {
+      void fetchInstalledGamesCached(false);
+      checkFGModPath()
+        .then((fgRes) => {
+          if (fgRes) {
+            primeOptiscalerFgmodStatus(fgRes);
+          }
+        })
+        .catch(() => {});
+    }
 
     setTimeout(() => {
       setValuesForGameId({ gameId: "default" });

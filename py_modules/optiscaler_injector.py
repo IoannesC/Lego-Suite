@@ -9,8 +9,16 @@ import shutil
 import re
 import filecmp
 import hashlib
+import asyncio
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+try:
+    from plugin_settings import settings_directory
+except ImportError:
+    settings_directory = ""
 
 OPTISCALER_ARCHIVE_ASSET = {
     "name": "Optiscaler_0.9.5-final.20261116.7z",
@@ -55,34 +63,90 @@ OPTIPATCHER_ASSET = {
 }
 
 FSR4_UPSCALER_FILENAME = "amd_fidelityfx_upscaler_dx12.dll"
+FSR4_UPSCALER_VK_FILENAME = "amd_fidelityfx_upscaler_vk.dll"
+FSR4_FG_VK_FILENAME = "amd_fidelityfx_framegeneration_vk.dll"
 FSR4_DRIVER_OVERRIDE_FILENAME = "amdxcffx64.dll"
+FSR4_NATIVE_412_SHA256 = "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"
+FSR4_NATIVE_412_VERSION = "4.1.2.4555"
 INSTALL_MANIFEST_FILENAME = "install-manifest.json"
 VERSION_FILENAME = "version.txt"
-DEFAULT_FSR4_VARIANT = "rdna23-int8"
+DEFAULT_FSR4_VARIANT = "fsr412-int8-lite"
 
 FSR4_VARIANTS = {
+    "fsr412-int8-lite": {
+        "label": "4.1.2 | INT8 Lite (Handheld / APU)",
+        "dir_name": "fsr4-412-int8-lite",
+        "sha256": FSR4_NATIVE_412_SHA256,
+        "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
+        "source_version": FSR4_NATIVE_412_VERSION,
+        "uses_archive_native": True,
+        "extra_files": [],
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "3",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
+    },
+    "rdna4-native": {
+        "label": "4.1.2 | FFX 2.4 SDK (Auto)",
+        "dir_name": "fsr4-rdna4",
+        "sha256": FSR4_NATIVE_412_SHA256,
+        "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
+        "source_version": FSR4_NATIVE_412_VERSION,
+        "uses_archive_native": True,
+        "extra_files": [],
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "auto",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
+    },
+    "fsr412-int8-full": {
+        "label": "4.1.2 | INT8 Full (RDNA3 Quality)",
+        "dir_name": "fsr4-412-int8-full",
+        "sha256": FSR4_NATIVE_412_SHA256,
+        "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
+        "source_version": FSR4_NATIVE_412_VERSION,
+        "uses_archive_native": True,
+        "extra_files": [],
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "1",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
+    },
+    "fsr412-int8-rdna2": {
+        "label": "4.1.2 | INT8 RDNA2 (Z2 Go / RX 6000)",
+        "dir_name": "fsr4-412-int8-rdna2",
+        "sha256": FSR4_NATIVE_412_SHA256,
+        "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
+        "source_version": FSR4_NATIVE_412_VERSION,
+        "uses_archive_native": True,
+        "extra_files": [],
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "2",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
+    },
     "rdna23-int8": {
-        "label": "4.0.2c / RDNA2-3 compatibility",
+        "label": "4.0.2c | RDNA2/3 Compatibility",
         "dir_name": "fsr4-rdna2-3",
         "sha256": "c7720bc16bede334f59a1a32cd22edbcbbb159685ed5240e61350a5fb0bc8a94",
         "source_asset_name": FSR4_INT8_ASSET["name"],
         "source_version": FSR4_INT8_ASSET["version"],
         "uses_archive_native": False,
         "extra_files": [],
-    },
-    "rdna4-native": {
-        "label": "4.1.1 SDK / RDNA3 dGPU + RDNA4",
-        "dir_name": "fsr4-rdna4",
-        "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
-        "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
-        "source_version": OPTISCALER_ARCHIVE_ASSET["version"],
-        "uses_archive_native": True,
-        "extra_files": [],
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "auto",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
     },
     "rdna34-official-411": {
-        "label": "4.1.1 driver override / RDNA3-4",
+        "label": "4.1.1 | Driver Override",
         "dir_name": "fsr4-rdna3-4-official-411",
-        "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+        "sha256": FSR4_NATIVE_412_SHA256,
         "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
         "source_version": OPTISCALER_ARCHIVE_ASSET["version"],
         "uses_archive_native": True,
@@ -94,12 +158,16 @@ FSR4_VARIANTS = {
                 "source_version": FSR4_OFFICIAL_411_ASSET["version"],
             }
         ],
-        "config_overrides": {},
+        "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "auto",
+            "FSR.Fsr4ForceModel": "auto",
+            "Plugins.LoadCustomAmdxc64OnRdna2": "false",
+        },
     },
     "rdna2-valve-411-pre10": {
-        "label": "4.1.1 Valve RDNA2 compatibility",
+        "label": "4.1.1 | Valve RDNA2 Compatibility",
         "dir_name": "fsr4-rdna2-valve-411-pre10",
-        "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+        "sha256": FSR4_NATIVE_412_SHA256,
         "source_asset_name": OPTISCALER_ARCHIVE_ASSET["name"],
         "source_version": OPTISCALER_ARCHIVE_ASSET["version"],
         "uses_archive_native": True,
@@ -124,6 +192,7 @@ FSR4_VARIANTS = {
             }
         ],
         "config_overrides": {
+            "FSR.Fsr4ForceEnableInt8": "auto",
             "FSR.Fsr4ForceModel": "2",
             "Plugins.LoadCustomAmdxc64OnRdna2": "true",
         },
@@ -184,7 +253,9 @@ ORIGINAL_DLL_BACKUPS = [
     "d3dcompiler_47.dll",
     "amd_fidelityfx_dx12.dll",
     "amd_fidelityfx_framegeneration_dx12.dll",
+    FSR4_FG_VK_FILENAME,
     FSR4_UPSCALER_FILENAME,
+    FSR4_UPSCALER_VK_FILENAME,
     FSR4_DRIVER_OVERRIDE_FILENAME,
     "amdxc64.dll",
     "amd_fidelityfx_vk.dll",
@@ -202,6 +273,8 @@ SUPPORT_FILES = [
     "libxell.dll",
     "amd_fidelityfx_dx12.dll",
     "amd_fidelityfx_framegeneration_dx12.dll",
+    FSR4_FG_VK_FILENAME,
+    FSR4_UPSCALER_VK_FILENAME,
     "amd_fidelityfx_vk.dll",
     "dlssg_to_fsr3_amd_is_better.dll",
     "fakenvapi.dll",
@@ -246,11 +319,91 @@ LEGACY_FILES = [
 ]
 
 class OptiscalerInjectorModule:
+    def __init__(self):
+        self._cache_lock = threading.Lock()
+        self._cached_games: list[dict] | None = None
+        self._cached_at: float | None = None
+        self._scan_task: asyncio.Task | None = None
+        self._load_disk_games_cache()
+
+    def _games_cache_file_path(self) -> Path | None:
+        if settings_directory:
+            return Path(settings_directory) / "optiscaler_games_cache.json"
+        try:
+            return self._home_path() / "homebrew" / "settings" / "LeGO Suite" / "optiscaler_games_cache.json"
+        except Exception:
+            return None
+
+    def _load_disk_games_cache(self) -> None:
+        cache_path = self._games_cache_file_path()
+        if not cache_path or not cache_path.exists():
+            return
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            if isinstance(payload, dict) and isinstance(payload.get("games"), list):
+                with self._cache_lock:
+                    self._cached_games = payload["games"]
+                    self._cached_at = float(payload.get("cached_at") or 0.0) or None
+        except Exception as exc:
+            try:
+                decky.logger.warning(f"[Framegen] Failed to load disk games cache: {exc}")
+            except Exception:
+                pass
+
+    def _save_disk_games_cache(self, games: list[dict], cached_at: float) -> None:
+        cache_path = self._games_cache_file_path()
+        if not cache_path:
+            return
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = cache_path.with_suffix(".tmp")
+            payload = {
+                "schema_version": 1,
+                "cached_at": cached_at,
+                "updated_iso": datetime.now(timezone.utc).isoformat(),
+                "games": games,
+            }
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+            os.replace(tmp_path, cache_path)
+            self._chown_to_user(cache_path)
+        except Exception as exc:
+            try:
+                decky.logger.warning(f"[Framegen] Failed to save disk games cache: {exc}")
+            except Exception:
+                pass
+
     async def _main(self):
         decky.logger.info("Framegen plugin loaded")
+        self._start_background_games_scan()
 
     async def _unload(self):
+        if self._scan_task and not self._scan_task.done():
+            self._scan_task.cancel()
         decky.logger.info("Framegen plugin unloaded.")
+
+    def _start_background_games_scan(self) -> asyncio.Task | None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        if self._scan_task and not self._scan_task.done():
+            return self._scan_task
+        self._scan_task = loop.create_task(self._refresh_games_cache_async())
+        return self._scan_task
+
+    async def _refresh_games_cache_async(self) -> list[dict]:
+        start_ts = time.monotonic()
+        games = await asyncio.to_thread(self._scan_all_installed_games_sync)
+        now = time.time()
+        with self._cache_lock:
+            self._cached_games = games
+            self._cached_at = now
+        await asyncio.to_thread(self._save_disk_games_cache, games, now)
+        elapsed_ms = int((time.monotonic() - start_ts) * 1000)
+        decky.logger.info(f"[Framegen] Cached {len(games)} installed games across all 4 lists in {elapsed_ms}ms")
+        return games
         
     def _create_renamed_copies(self, source_file, renames_dir):
         """Create renamed copies of the OptiScaler.dll file"""
@@ -529,6 +682,41 @@ class OptiscalerInjectorModule:
             decky.logger.error(f"Failed to apply OptiScaler.ini overrides to {ini_file}: {exc}")
             return False
 
+    def _link_or_copy_file(self, src: Path, dst: Path) -> None:
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+    def _ensure_archive_native_variant_dirs(self, fgmod_path: Path) -> None:
+        """Populate any missing pure archive-native 4.1.2 variant directories from fsr4-rdna4."""
+        if not fgmod_path.exists():
+            return
+        donor_upscaler = fgmod_path / FSR4_VARIANTS["rdna4-native"]["dir_name"] / FSR4_UPSCALER_FILENAME
+        if not donor_upscaler.exists():
+            return
+        try:
+            if self._file_sha256(donor_upscaler).lower() != FSR4_NATIVE_412_SHA256.lower():
+                return
+        except Exception:
+            return
+
+        for variant_id, variant in FSR4_VARIANTS.items():
+            if not variant.get("uses_archive_native") or variant.get("extra_files") or variant.get("injector"):
+                continue
+            variant_dir = fgmod_path / variant["dir_name"]
+            variant_upscaler = variant_dir / FSR4_UPSCALER_FILENAME
+            if variant_upscaler.exists():
+                continue
+            try:
+                variant_dir.mkdir(parents=True, exist_ok=True)
+                self._link_or_copy_file(donor_upscaler, variant_upscaler)
+                self._chown_to_user(variant_dir, recursive=True)
+            except Exception as exc:
+                decky.logger.warning(f"Failed to backfill archive-native variant dir {variant_id}: {exc}")
+
     def _sync_variant_root_extra_files(self, fgmod_path: Path, fsr4_variant: str | None) -> None:
         selected_extra_files = {extra_file["name"]: extra_file for extra_file in self._fsr4_variant_extra_files(fsr4_variant)}
         for filename in VARIANT_EXTRA_FILENAMES:
@@ -540,16 +728,45 @@ class OptiscalerInjectorModule:
             source_path = self._fsr4_variant_extra_file_path(fgmod_path, fsr4_variant, filename)
             if not source_path.exists():
                 raise FileNotFoundError(f"Prepared FSR4 variant extra file missing: {source_path}")
+            if root_path.exists():
+                root_path.unlink()
             shutil.copy2(source_path, root_path)
+            self._chown_to_user(root_path)
 
     def _activate_default_fsr4_variant(self, fgmod_path: Path, fsr4_variant: str | None) -> str:
+        self._ensure_archive_native_variant_dirs(fgmod_path)
         variant_id = self._normalize_fsr4_variant(fsr4_variant)
         variant_path = self._fsr4_variant_path(fgmod_path, variant_id)
         if not variant_path.exists():
             raise FileNotFoundError(f"Prepared FSR4 variant missing: {variant_path}")
-        shutil.copy2(variant_path, fgmod_path / FSR4_UPSCALER_FILENAME)
+        root_upscaler = fgmod_path / FSR4_UPSCALER_FILENAME
+        if root_upscaler.exists() or root_upscaler.is_symlink():
+            root_upscaler.unlink()
+        shutil.copy2(variant_path, root_upscaler)
+        self._chown_to_user(root_upscaler)
         self._sync_variant_root_extra_files(fgmod_path, variant_id)
         return variant_id
+
+    def _read_ini_key_in_section(self, ini_file: Path, target_section: str, target_key: str) -> str | None:
+        if not ini_file.exists():
+            return None
+        try:
+            content = ini_file.read_text(encoding="utf-8", errors="ignore")
+            section_pattern = re.compile(r"^\s*\[(?P<section>[^\]]+)\]\s*$")
+            key_pattern = re.compile(rf"^\s*{re.escape(target_key)}\s*=\s*(?P<val>[^;\r\n#]+)", re.IGNORECASE)
+            in_section = False
+            for line in content.splitlines():
+                sec_match = section_pattern.match(line.strip())
+                if sec_match:
+                    in_section = sec_match.group("section").strip().lower() == target_section.lower()
+                    continue
+                if in_section:
+                    kv_match = key_pattern.match(line)
+                    if kv_match:
+                        return kv_match.group("val").strip()
+        except Exception:
+            pass
+        return None
 
     def _detect_fsr4_variant(self, directory: Path, upscaler_sha256: str | None) -> str | None:
         for variant_id, variant in FSR4_VARIANTS.items():
@@ -570,6 +787,18 @@ class OptiscalerInjectorModule:
         if not upscaler_sha256:
             return None
         normalized_sha = str(upscaler_sha256).lower()
+        if normalized_sha == FSR4_NATIVE_412_SHA256.lower():
+            force_int8 = (self._read_ini_key_in_section(directory / "OptiScaler.ini", "FSR", "Fsr4ForceEnableInt8") or "").lower()
+            if force_int8 == "3":
+                return "fsr412-int8-lite"
+            if force_int8 == "1":
+                return "fsr412-int8-full"
+            if force_int8 == "2":
+                return "fsr412-int8-rdna2"
+            if force_int8 in ("0", "auto"):
+                return "rdna4-native"
+            return None
+
         for variant_id, variant in FSR4_VARIANTS.items():
             if variant.get("extra_files"):
                 continue
@@ -798,10 +1027,21 @@ class OptiscalerInjectorModule:
                 "Prepared rdna4-native FSR4 upscaler",
             )
 
+            for native_variant_id in ("fsr412-int8-lite", "fsr412-int8-full", "fsr412-int8-rdna2"):
+                native_dir = extract_path / FSR4_VARIANTS[native_variant_id]["dir_name"]
+                native_dir.mkdir(parents=True, exist_ok=True)
+                native_dst = native_dir / FSR4_UPSCALER_FILENAME
+                self._link_or_copy_file(rdna4_upscaler, native_dst)
+                self._verify_bundled_asset(
+                    native_dst,
+                    FSR4_VARIANTS[native_variant_id]["sha256"],
+                    f"Prepared {native_variant_id} FSR4 upscaler",
+                )
+
             official_411_dir = extract_path / FSR4_VARIANTS["rdna34-official-411"]["dir_name"]
             official_411_dir.mkdir(parents=True, exist_ok=True)
             official_411_upscaler = official_411_dir / FSR4_UPSCALER_FILENAME
-            shutil.copy2(native_upscaler_root, official_411_upscaler)
+            self._link_or_copy_file(rdna4_upscaler, official_411_upscaler)
             self._verify_bundled_asset(
                 official_411_upscaler,
                 FSR4_VARIANTS["rdna34-official-411"]["sha256"],
@@ -823,7 +1063,7 @@ class OptiscalerInjectorModule:
             rdna2_valve_dir = extract_path / FSR4_VARIANTS["rdna2-valve-411-pre10"]["dir_name"]
             rdna2_valve_dir.mkdir(parents=True, exist_ok=True)
             rdna2_valve_upscaler = rdna2_valve_dir / FSR4_UPSCALER_FILENAME
-            shutil.copy2(native_upscaler_root, rdna2_valve_upscaler)
+            self._link_or_copy_file(rdna4_upscaler, rdna2_valve_upscaler)
             self._verify_bundled_asset(
                 rdna2_valve_upscaler,
                 FSR4_VARIANTS["rdna2-valve-411-pre10"]["sha256"],
@@ -1062,7 +1302,9 @@ class OptiscalerInjectorModule:
             "fakenvapi.ini",
             "amd_fidelityfx_dx12.dll",
             "amd_fidelityfx_framegeneration_dx12.dll",
+            FSR4_FG_VK_FILENAME,
             FSR4_UPSCALER_FILENAME,
+            FSR4_UPSCALER_VK_FILENAME,
             "amd_fidelityfx_vk.dll",
             "libxess.dll",
             "libxess_dx11.dll",
@@ -1076,6 +1318,8 @@ class OptiscalerInjectorModule:
 
         if not path.exists():
             return {"exists": False}
+
+        self._ensure_archive_native_variant_dirs(path)
 
         for file_name in required_files:
             if not path.joinpath(file_name).exists():
@@ -1143,6 +1387,12 @@ class OptiscalerInjectorModule:
                 "message": "OptiScaler.dll not found in ~/fgmod. Reinstall OptiScaler.",
             }
 
+        if dll_name == "dxgi.dll" and any(p.name.lower() == "rdr2.exe" for p in directory.glob("*.exe")):
+            decky.logger.info(f"[Framegen] Auto-selecting winmm.dll for Red Dead Redemption 2 at {directory}")
+            dll_name = "winmm.dll"
+
+        self._ensure_archive_native_variant_dirs(fgmod_path)
+
         preserve_ini = True
         previous_marker_metadata = self._read_marker(directory / MARKER_FILENAME)
         previous_variant = str(previous_marker_metadata.get("fsr4_variant") or "").strip()
@@ -1152,6 +1402,8 @@ class OptiscalerInjectorModule:
         if previous_variant == "rdna2-valve-411-pre10" and selected_variant != previous_variant:
             selected_config_overrides.setdefault("FSR.Fsr4ForceModel", "auto")
             selected_config_overrides.setdefault("Plugins.LoadCustomAmdxc64OnRdna2", "false")
+        if previous_variant and previous_variant != selected_variant:
+            selected_config_overrides.setdefault("FSR.Fsr4ForceEnableInt8", "auto")
         selected_upscaler_src = self._fsr4_variant_path(fgmod_path, selected_variant)
         if not selected_upscaler_src.exists():
             selected_upscaler_src = fgmod_path / FSR4_UPSCALER_FILENAME
@@ -1238,6 +1490,7 @@ class OptiscalerInjectorModule:
                 self._migrate_optiscaler_ini(target_ini)
                 self._disable_hq_font_auto(target_ini)
                 self._apply_optiscaler_ini_overrides(target_ini, selected_config_overrides)
+                self._apply_game_specific_rules(directory, target_ini)
 
             plugins_src = fgmod_path / "plugins"
             plugins_dest = directory / "plugins"
@@ -1301,6 +1554,7 @@ class OptiscalerInjectorModule:
             decky.logger.info(f"Manual patch complete for {directory}")
             return {
                 "status": "success",
+                "dll_name": dll_name,
                 "message": (
                     f"OptiScaler files copied to {directory} using "
                     f"{selected_variant_info['label']}"
@@ -1502,6 +1756,23 @@ class OptiscalerInjectorModule:
         return sorted(deduped.values(), key=lambda g: g["name"].lower())
 
     def _game_record(self, appid: str) -> dict | None:
+        target_id = str(appid)
+        with self._cache_lock:
+            cached = list(self._cached_games) if self._cached_games else None
+        if cached:
+            for game in cached:
+                if str(game.get("appid")) == target_id:
+                    install_path = game.get("install_dir") or game.get("install_path") or ""
+                    if install_path:
+                        return {
+                            "appid": str(game["appid"]),
+                            "launcher_appid": str(game.get("launcher_appid") or ""),
+                            "name": game["name"],
+                            "install_path": install_path,
+                            "source": game.get("source"),
+                            "launch_options": game.get("launch_options", ""),
+                        }
+
         matches = self._find_installed_games(appid)
         if matches:
             return matches[0]
@@ -1509,6 +1780,7 @@ class OptiscalerInjectorModule:
             if str(game.get("appid")) == str(appid) and game.get("install_dir"):
                 return {
                     "appid": str(game["appid"]),
+                    "launcher_appid": str(game.get("launcher_appid") or ""),
                     "name": game["name"],
                     "install_path": game["install_dir"],
                     "source": game.get("source"),
@@ -1731,6 +2003,10 @@ class OptiscalerInjectorModule:
             r"\b(epic|gog|amazon|ubisoft|microsoft|ea|xcloud):([a-zA-Z0-9][a-zA-Z0-9._-]*)",
             re.IGNORECASE,
         )
+        compat_path_pattern = re.compile(
+            r'STEAM_COMPAT_DATA_PATH\s*=\s*"?([^"\s]+)"?',
+            re.IGNORECASE,
+        )
         games = []
         for entry in shortcuts_map.values():
             if not isinstance(entry, dict):
@@ -1738,27 +2014,225 @@ class OptiscalerInjectorModule:
             launch_options = str(entry.get("LaunchOptions", "") or "").strip()
             is_unifideck = bool(unifideck_pattern.search(launch_options))
             app_name = str(entry.get("AppName", "") or entry.get("appname", "")).strip()
-            exe = str(entry.get("Exe", "") or "").strip()
+            exe = str(entry.get("Exe", "") or entry.get("exe", "")).strip()
             appid = entry.get("appid")
             if not appid and exe and app_name:
                 appid = (zlib.crc32((exe + app_name).encode("utf-8")) | 0x80000000) & 0xFFFFFFFF
             if appid and app_name:
+                start_dir = str(entry.get("StartDir", "") or "").strip().strip('"')
+                exe_clean = exe.strip('"')
+                compat_match = compat_path_pattern.search(launch_options)
+                compat_path = compat_match.group(1).rstrip("/") if compat_match else ""
+                if not compat_path:
+                    for path_str in (start_dir, exe_clean):
+                        dir_match = re.search(r"(.*/compatdata/[^/]+)", path_str)
+                        if dir_match:
+                            compat_path = dir_match.group(1).rstrip("/")
+                            break
+                is_nsl = False
+                if not is_unifideck and compat_path and "/compatdata/" in compat_path:
+                    if self._is_nonsteamlaunchers_launcher_shortcut(app_name, exe_clean, launch_options):
+                        games.append({
+                            "appid": str(appid),
+                            "name": app_name,
+                            "install_found": True,
+                            "source": "_nsl_launcher",
+                            "compat_path": compat_path,
+                            "launch_options": launch_options,
+                            "install_dir": "",
+                        })
+                        continue
+                    is_nsl = True
+
                 install_dir = ""
-                if not is_unifideck:
-                    start_dir = str(entry.get("StartDir", "") or "").strip().strip('"')
-                    exe_clean = exe.strip('"')
+                if is_nsl:
+                    install_dir = self._resolve_nonsteamlaunchers_install_dir(
+                        compat_path, app_name, exe_clean, start_dir
+                    )
+                elif not is_unifideck:
                     candidate = start_dir or (str(Path(exe_clean).parent) if exe_clean else "")
                     if candidate and Path(candidate).exists():
                         install_dir = self._resolve_unifideck_install_dir(candidate)
+
+                source = "unifideck" if is_unifideck else ("nonsteamlaunchers" if is_nsl else "non_steam")
                 games.append({
                     "appid": str(appid),
                     "name": app_name,
-                    "install_found": True,
-                    "source": "unifideck" if is_unifideck else "non_steam",
+                    "install_found": bool(install_dir) if is_nsl else True,
+                    "source": source,
                     "launch_options": launch_options,
                     "install_dir": install_dir,
                 })
         return games
+
+    def _is_nonsteamlaunchers_launcher_shortcut(self, app_name: str, exe_clean: str, launch_options: str) -> bool:
+        """Return True if a NonSteamLaunchers shortcut is a launcher/utility rather than a game."""
+        name_lower = app_name.strip().lower()
+        launcher_names = {
+            "nonsteamlaunchers",
+            "ea app",
+            "repair ea app",
+            "epic games",
+            "epic games launcher",
+            "gog galaxy",
+            "rockstar games launcher",
+            "ubisoft connect",
+            "battle.net",
+            "amazon games",
+            "itch.io",
+            "legacy games",
+            "humble games collection",
+            "indiegala client",
+            "glyph",
+            "minecraft launcher",
+            "playstation plus",
+            "vk play",
+            "hoyoplay",
+            "game jolt client",
+            "artix game launcher",
+            "vortex",
+        }
+        if name_lower in launcher_names:
+            return True
+
+        # Check if there are any arguments after %command% (games launched via URI/args have them)
+        after_cmd = ""
+        cmd_match = re.search(r"%command%(.*)", launch_options, re.IGNORECASE)
+        if cmd_match:
+            after_cmd = cmd_match.group(1).strip()
+
+        exe_name = Path(exe_clean).name.lower() if exe_clean else ""
+        launcher_exes = {
+            "ealauncher.exe",
+            "eaappinstaller.exe",
+            "epicgameslauncher.exe",
+            "galaxyclient.exe",
+            "launcher.exe",
+            "upc.exe",
+            "battle.net.exe",
+            "battle.net launcher.exe",
+            "amazongames.exe",
+        }
+        if not after_cmd and (exe_name in launcher_exes or not exe_name.endswith(".exe")):
+            return True
+        return False
+
+    def _resolve_nonsteamlaunchers_install_dir(
+        self, compat_path: str, app_name: str, exe_clean: str, start_dir: str
+    ) -> str:
+        """Resolve the actual game installation directory inside a NonSteamLaunchers prefix."""
+        launcher_exes = {
+            "ealauncher.exe",
+            "ealaunchhelper.exe",
+            "eaappinstaller.exe",
+            "epicgameslauncher.exe",
+            "galaxyclient.exe",
+            "launcher.exe",
+            "upc.exe",
+            "battle.net.exe",
+            "battle.net launcher.exe",
+            "amazongames.exe",
+        }
+        exe_path = Path(exe_clean) if exe_clean else None
+        if exe_path and exe_path.name.lower().endswith(".exe") and exe_path.name.lower() not in launcher_exes:
+            if exe_path.parent.exists():
+                return self._resolve_unifideck_install_dir(str(exe_path.parent))
+
+        drive_c = Path(compat_path) / "pfx" / "drive_c"
+        if not drive_c.exists():
+            return ""
+
+        dedicated_roots = [
+            drive_c / "Program Files" / "EA Games",
+            drive_c / "Program Files" / "Epic Games",
+            drive_c / "Program Files" / "Rockstar Games",
+            drive_c / "Program Files" / "GOG Galaxy" / "Games",
+            drive_c / "Program Files (x86)" / "GOG Galaxy" / "Games",
+            drive_c / "GOG Games",
+            drive_c / "Program Files (x86)" / "Ubisoft" / "Ubisoft Game Launcher" / "games",
+            drive_c / "Program Files" / "Ubisoft" / "Ubisoft Game Launcher" / "games",
+            drive_c / "Program Files (x86)" / "Origin Games",
+            drive_c / "Program Files (x86)" / "Battle.net",
+            drive_c / "Games",
+        ]
+        generic_roots = [
+            drive_c / "Program Files",
+            drive_c / "Program Files (x86)",
+        ]
+        skip_dirs = {
+            "launcher",
+            "ea desktop",
+            "electronic arts",
+            "gog galaxy",
+            "epic games",
+            "rockstar games",
+            "ubisoft",
+            "common files",
+            "internet explorer",
+            "windows defender",
+            "windows media player",
+            "windows nt",
+            "windows photo viewer",
+            "windows portable devices",
+            "windows sidebar",
+            "windowsapps",
+            "reference assemblies",
+            "msbuild",
+            "microsoft",
+            "directx",
+            "directxredist",
+            "epic online services",
+            "launcherprereq",
+        }
+
+        def sanitize(text: str) -> str:
+            cleaned = re.sub(r"[™®©]", "", text.lower())
+            cleaned = re.sub(r"[^a-z0-9]", "", cleaned)
+            return cleaned
+
+        target_sanitized = sanitize(app_name)
+        best_dir: Path | None = None
+        best_score = 0
+
+        def evaluate_root(root: Path, bonus: int) -> None:
+            nonlocal best_dir, best_score
+            if not root.is_dir():
+                return
+            try:
+                for child in root.iterdir():
+                    if not child.is_dir():
+                        continue
+                    if child.name.lower() in skip_dirs:
+                        continue
+                    child_sanitized = sanitize(child.name)
+                    if not child_sanitized or not target_sanitized:
+                        continue
+                    score = 0
+                    if child_sanitized == target_sanitized:
+                        score = 100 + bonus
+                    elif target_sanitized in child_sanitized:
+                        score = 80 + bonus
+                    elif child_sanitized in target_sanitized:
+                        score = 60 + bonus
+                    if score > 0:
+                        has_exe = any(child.glob("*.exe")) or any(child.glob("*/*.exe")) or any(child.glob("*/Binaries/Win64/*.exe"))
+                        if has_exe:
+                            score += 20
+                        if score > best_score:
+                            best_score = score
+                            best_dir = child
+            except Exception:
+                pass
+
+        for root in dedicated_roots:
+            evaluate_root(root, bonus=20)
+        if not best_dir:
+            for root in generic_roots:
+                evaluate_root(root, bonus=0)
+
+        if best_dir:
+            return self._resolve_unifideck_install_dir(str(best_dir))
+        return ""
 
     def _load_unifideck_installed_map(self, home_path: Path) -> dict[str, str]:
         """Load installed store:id -> install_dir from ~/.local/share/unifideck/games.map."""
@@ -1794,17 +2268,137 @@ class OptiscalerInjectorModule:
                 return str(win64_dir)
         return install_dir
 
+    def _scan_nsl_compatdata_games(
+        self,
+        home_path: Path,
+        launcher_by_pfx: dict[str, dict],
+        seen_install_dirs: set[str],
+    ) -> list[dict]:
+        """Scan compatdata/*Launcher and NonSteamLaunchers prefixes directly for installed games without dedicated Steam shortcuts."""
+        import zlib
+
+        compat_roots = [
+            home_path / ".local" / "share" / "Steam" / "steamapps" / "compatdata",
+            home_path / ".steam" / "steam" / "steamapps" / "compatdata",
+        ]
+        skip_dirs = {
+            "launcher",
+            "social club",
+            "ea desktop",
+            "electronic arts",
+            "gog galaxy",
+            "epic games",
+            "rockstar games",
+            "ubisoft",
+            "ubisoft game launcher",
+            "battle.net",
+            "common files",
+            "internet explorer",
+            "windows defender",
+            "windows media player",
+            "windows nt",
+            "windows photo viewer",
+            "windows portable devices",
+            "windows sidebar",
+            "windowsapps",
+            "reference assemblies",
+            "msbuild",
+            "microsoft",
+            "directx",
+            "directxredist",
+            "epic online services",
+            "launcherprereq",
+        }
+
+        discovered: list[dict] = []
+        visited_prefixes: set[str] = set()
+
+        for compat_root in compat_roots:
+            if not compat_root.is_dir():
+                continue
+            try:
+                entries = sorted(compat_root.iterdir(), key=lambda p: p.name.lower())
+            except Exception:
+                continue
+
+            for prefix_dir in entries:
+                name_lower = prefix_dir.name.lower()
+                if not (name_lower.endswith("launcher") or name_lower == "nonsteamlaunchers"):
+                    continue
+                try:
+                    resolved_pfx = str(prefix_dir.resolve())
+                except Exception:
+                    resolved_pfx = str(prefix_dir)
+                if resolved_pfx in visited_prefixes:
+                    continue
+                visited_prefixes.add(resolved_pfx)
+
+                drive_c = prefix_dir / "pfx" / "drive_c"
+                if not drive_c.is_dir():
+                    continue
+
+                dedicated_roots = [
+                    drive_c / "Program Files" / "EA Games",
+                    drive_c / "Program Files" / "Epic Games",
+                    drive_c / "Program Files" / "Rockstar Games",
+                    drive_c / "Program Files" / "GOG Galaxy" / "Games",
+                    drive_c / "Program Files (x86)" / "GOG Galaxy" / "Games",
+                    drive_c / "GOG Games",
+                    drive_c / "Program Files (x86)" / "Ubisoft" / "Ubisoft Game Launcher" / "games",
+                    drive_c / "Program Files" / "Ubisoft" / "Ubisoft Game Launcher" / "games",
+                    drive_c / "Program Files (x86)" / "Origin Games",
+                    drive_c / "Games",
+                ]
+
+                launcher_info = launcher_by_pfx.get(resolved_pfx, {})
+                default_lo = f'STEAM_COMPAT_DATA_PATH="{prefix_dir}/" %command%'
+
+                for game_root in dedicated_roots:
+                    if not game_root.is_dir():
+                        continue
+                    try:
+                        children = sorted(game_root.iterdir(), key=lambda p: p.name.lower())
+                    except Exception:
+                        continue
+                    for child in children:
+                        if not child.is_dir() or child.name.lower() in skip_dirs:
+                            continue
+                        has_exe = (
+                            any(child.glob("*.exe"))
+                            or any(child.glob("*/*.exe"))
+                            or any(child.glob("*/Binaries/Win64/*.exe"))
+                        )
+                        if not has_exe:
+                            continue
+                        install_dir = self._resolve_unifideck_install_dir(str(child))
+                        try:
+                            resolved_install = str(Path(install_dir).resolve())
+                        except Exception:
+                            resolved_install = install_dir
+                        if resolved_install in seen_install_dirs:
+                            continue
+                        seen_install_dirs.add(resolved_install)
+
+                        synthetic_appid = (zlib.crc32(resolved_install.encode("utf-8")) | 0x80000000) & 0xFFFFFFFF
+                        discovered.append({
+                            "appid": str(synthetic_appid),
+                            "launcher_appid": str(launcher_info.get("appid") or ""),
+                            "name": child.name,
+                            "install_found": True,
+                            "source": "nonsteamlaunchers",
+                            "launch_options": launcher_info.get("launch_options") or default_lo,
+                            "install_dir": install_dir,
+                        })
+        return discovered
+
     def _find_unifideck_games(self) -> list[dict]:
-        """Discover installed Unifideck non-Steam shortcuts from Steam userdata."""
+        """Discover installed Unifideck and NonSteamLaunchers games from Steam userdata and compatdata."""
         try:
             home_path = self._home_path()
         except TypeError:
             home_path = self._home_path()
 
         userdata_dir = home_path / ".local" / "share" / "Steam" / "userdata"
-        if not userdata_dir.exists():
-            return []
-
         installed_map = self._load_unifideck_installed_map(home_path)
         unifideck_pattern = re.compile(
             r"\b(epic|gog|amazon|ubisoft|microsoft|ea|xcloud):([a-zA-Z0-9][a-zA-Z0-9._-]*)",
@@ -1813,38 +2407,98 @@ class OptiscalerInjectorModule:
 
         games = []
         seen_appids = set()
-        for vdf_path in userdata_dir.glob("*/config/shortcuts.vdf"):
-            try:
-                for game in self._parse_shortcuts_vdf(vdf_path):
-                    if game.get("source") == "unifideck":
-                        if installed_map:
-                            match = unifideck_pattern.search(game.get("launch_options", ""))
-                            if not match:
-                                continue
-                            key = f"{match.group(1).lower()}:{match.group(2).lower()}"
-                            if key not in installed_map:
-                                continue
-                            game["install_dir"] = self._resolve_unifideck_install_dir(installed_map[key])
-                    if game["appid"] not in seen_appids:
-                        seen_appids.add(game["appid"])
-                        games.append(game)
-            except Exception as exc:
-                decky.logger.warning(f"Failed to parse {vdf_path}: {exc}")
+        launcher_by_pfx: dict[str, dict] = {}
+        seen_nsl_dirs: set[str] = set()
+
+        if userdata_dir.exists():
+            for vdf_path in userdata_dir.glob("*/config/shortcuts.vdf"):
+                try:
+                    for game in self._parse_shortcuts_vdf(vdf_path):
+                        if game.get("source") == "_nsl_launcher":
+                            cp = game.get("compat_path", "")
+                            if cp:
+                                try:
+                                    resolved_cp = str(Path(cp).resolve())
+                                except Exception:
+                                    resolved_cp = cp
+                                if resolved_cp not in launcher_by_pfx:
+                                    launcher_by_pfx[resolved_cp] = {
+                                        "appid": game["appid"],
+                                        "launch_options": game.get("launch_options", ""),
+                                    }
+                            continue
+                        if game.get("source") == "unifideck":
+                            if installed_map:
+                                match = unifideck_pattern.search(game.get("launch_options", ""))
+                                if not match:
+                                    continue
+                                key = f"{match.group(1).lower()}:{match.group(2).lower()}"
+                                if key not in installed_map:
+                                    continue
+                                game["install_dir"] = self._resolve_unifideck_install_dir(installed_map[key])
+                        if game.get("source") == "nonsteamlaunchers" and game.get("install_dir"):
+                            try:
+                                seen_nsl_dirs.add(str(Path(game["install_dir"]).resolve()))
+                            except Exception:
+                                seen_nsl_dirs.add(game["install_dir"])
+                        if game["appid"] not in seen_appids:
+                            seen_appids.add(game["appid"])
+                            games.append(game)
+                except Exception as exc:
+                    decky.logger.warning(f"Failed to parse {vdf_path}: {exc}")
+
+        for scanned_game in self._scan_nsl_compatdata_games(home_path, launcher_by_pfx, seen_nsl_dirs):
+            if scanned_game["appid"] not in seen_appids:
+                seen_appids.add(scanned_game["appid"])
+                games.append(scanned_game)
+
         return games
 
-    async def list_installed_games(self) -> dict:
+    def _scan_all_installed_games_sync(self) -> list[dict]:
+        games: list[dict] = []
+        for game in self._find_installed_games():
+            install_root = Path(game["install_path"])
+            games.append({
+                "appid": str(game["appid"]),
+                "name": game["name"],
+                "install_found": install_root.exists(),
+                "source": "steam",
+                "install_dir": str(install_root),
+            })
+        games.extend(self._find_unifideck_games())
+        return games
+
+    async def list_installed_games(self, force_refresh: bool = False) -> dict:
         try:
-            games = []
-            for game in self._find_installed_games():
-                install_root = Path(game["install_path"])
-                games.append({
-                    "appid": str(game["appid"]),
-                    "name": game["name"],
-                    "install_found": install_root.exists(),
-                    "source": "steam",
-                })
-            games.extend(self._find_unifideck_games())
-            return {"status": "success", "games": games}
+            if not force_refresh:
+                with self._cache_lock:
+                    cached = list(self._cached_games) if self._cached_games is not None else None
+                    cached_at = self._cached_at
+                if cached is not None:
+                    # If cache was only loaded from disk and startup scan hasn't finished yet, ensure scan is running
+                    if self._scan_task is None:
+                        self._start_background_games_scan()
+                    return {
+                        "status": "success",
+                        "games": cached,
+                        "cached": True,
+                        "cached_at": cached_at,
+                    }
+
+            task = self._start_background_games_scan() if not force_refresh else None
+            if task is not None:
+                games = await task
+            else:
+                games = await self._refresh_games_cache_async()
+
+            with self._cache_lock:
+                cached_at = self._cached_at
+            return {
+                "status": "success",
+                "games": list(games),
+                "cached": False,
+                "cached_at": cached_at,
+            }
         except Exception as e:
             decky.logger.error(str(e))
             return {"status": "error", "message": str(e)}
@@ -1880,6 +2534,41 @@ class OptiscalerInjectorModule:
                 decky.logger.info(f"Applied RE Engine rule (Dxgi=false) to {ini_path}")
         except Exception as exc:
             decky.logger.warning(f"Failed to apply RE Engine rules to {ini_path}: {exc}")
+
+    def _apply_game_specific_rules(self, target_dir: Path, ini_path: Path) -> None:
+        """Apply automatic per-game OptiScaler.ini rules."""
+        if not ini_path.exists():
+            return
+        try:
+            content = ini_path.read_text(encoding="utf-8", errors="ignore")
+            updated = content
+
+            # Red Dead Redemption 2: no DLSS-G support; pre-select OptiFG (kept off at boot to avoid black screen, toggle in-game with End)
+            is_rdr2 = any(p.name.lower() == "rdr2.exe" for p in target_dir.glob("*.exe"))
+            if is_rdr2:
+                updated = re.sub(r"(?im)^(FGInput\s*=\s*)nukems\s*$", r"\1upscaler", updated)
+                updated = re.sub(r"(?im)^(FGOutput\s*=\s*)nukems\s*$", r"\1fsrfg", updated)
+                normalized_dir = str(target_dir).replace("\\", "/")
+                if "/pfx/drive_c/" in normalized_dir:
+                    pfx_root = Path(normalized_dir.split("/pfx/drive_c/")[0]) / "pfx"
+                    rdr2_xml = (
+                        pfx_root
+                        / "drive_c/users/steamuser/Documents/Rockstar Games/Red Dead Redemption 2/Settings/system.xml"
+                    )
+                    if rdr2_xml.exists():
+                        xml_text = rdr2_xml.read_text(encoding="utf-8", errors="ignore")
+                        if "kSettingAPI_Vulkan" in xml_text:
+                            updated = re.sub(r"(?im)^(UseFsr2VulkanInputs\s*=\s*).*$", r"\1true", updated)
+                        else:
+                            updated = re.sub(r"(?im)^(UseFsr2VulkanInputs\s*=\s*).*$", r"\1auto", updated)
+                decky.logger.info(f"Applied Red Dead Redemption 2 FG/API rules to {ini_path}")
+
+            if updated != content:
+                ini_path.write_text(updated, encoding="utf-8")
+        except Exception as exc:
+            decky.logger.warning(f"Failed to apply game-specific rules to {ini_path}: {exc}")
+
+        self._apply_re_engine_rules(target_dir)
 
     async def manual_patch_directory(
         self,
@@ -2036,7 +2725,8 @@ class OptiscalerInjectorModule:
                 return {"status": "error", "message": "OptiScaler bundle not installed. Run Install first."}
 
             # Preserve true original launch options across re-patches
-            original_launch_options = current_launch_options or ""
+            source = game_info.get("source")
+            original_launch_options = current_launch_options or game_info.get("launch_options") or ""
             existing_marker = self._find_marker(install_root)
             existing_marker_metadata = self._read_marker(existing_marker) if existing_marker else {}
             existing_marker_target_dir = Path(
@@ -2046,7 +2736,14 @@ class OptiscalerInjectorModule:
                 stored_opts = str(existing_marker_metadata.get("original_launch_options") or "")
                 if stored_opts and not self._is_managed_launch_options(stored_opts):
                     original_launch_options = stored_opts
-            if self._is_managed_launch_options(original_launch_options):
+            if source in ("nonsteamlaunchers", "unifideck"):
+                original_launch_options = re.sub(
+                    r"~/fgmod/fgmod(?:-uninstaller\.sh)?\s+%COMMAND%\s*", "", original_launch_options, flags=re.IGNORECASE
+                )
+                original_launch_options = re.sub(r'\s*WINEDLLOVERRIDES="[^"]*"\s*', " ", original_launch_options)
+                original_launch_options = re.sub(r"\s*WINEDLLOVERRIDES=\S+\s*", " ", original_launch_options)
+                original_launch_options = original_launch_options.strip()
+            elif self._is_managed_launch_options(original_launch_options):
                 original_launch_options = ""
 
             # Auto-detect the right directory to patch
@@ -2064,6 +2761,7 @@ class OptiscalerInjectorModule:
             )
             if result["status"] != "success":
                 return result
+            dll_name = str(result.get("dll_name") or dll_name)
 
             backed_up = [dll for dll in dict.fromkeys(RESTORABLE_BACKUP_FILES) if (target_dir / f"{dll}.b").exists()]
             marker_path = target_dir / MARKER_FILENAME
@@ -2086,7 +2784,14 @@ class OptiscalerInjectorModule:
                 except Exception:
                     pass
 
-            managed_launch_options = self._build_managed_launch_options(dll_name)
+            if source == "nonsteamlaunchers":
+                override_flag = "" if dll_name == "OptiScaler.asi" else f'WINEDLLOVERRIDES="{dll_name.replace(".dll", "")}=n,b"'
+                managed_launch_options = f"{override_flag} {original_launch_options}".strip() if override_flag else original_launch_options
+            elif source == "unifideck":
+                override_flag = "" if dll_name == "OptiScaler.asi" else f'WINEDLLOVERRIDES="{dll_name.replace(".dll", "")}=n,b"'
+                managed_launch_options = f"{original_launch_options} {override_flag}".strip() if override_flag else original_launch_options
+            else:
+                managed_launch_options = self._build_managed_launch_options(dll_name)
             decky.logger.info(f"[Framegen] patch_game success: appid={appid} launch_options={managed_launch_options}")
             return {
                 "status": "success",
@@ -2125,41 +2830,36 @@ class OptiscalerInjectorModule:
                 }
             if self._is_game_running(game_info):
                 return {"status": "error", "message": "Close the game before unpatching."}
+
+            source = game_info.get("source")
+            fallback_launch_options = str(game_info.get("launch_options") or "")
+            if source in ("nonsteamlaunchers", "unifideck"):
+                fallback_launch_options = re.sub(
+                    r"~/fgmod/fgmod(?:-uninstaller\.sh)?\s+%COMMAND%\s*", "", fallback_launch_options, flags=re.IGNORECASE
+                )
+                fallback_launch_options = re.sub(r'\s*WINEDLLOVERRIDES="[^"]*"\s*', " ", fallback_launch_options)
+                fallback_launch_options = re.sub(r"\s*WINEDLLOVERRIDES=\S+\s*", " ", fallback_launch_options)
+                fallback_launch_options = fallback_launch_options.strip()
+                if not fallback_launch_options and source == "nonsteamlaunchers":
+                    pfx_match = re.search(r"(.*/compatdata/[^/]+)", str(install_root).replace("\\", "/"))
+                    if pfx_match:
+                        fallback_launch_options = f'STEAM_COMPAT_DATA_PATH="{pfx_match.group(1)}/" %command%'
+            else:
+                fallback_launch_options = ""
+
             marker = self._find_marker(install_root)
             if not marker:
-                proxy_names = (
-                    "dxgi.dll",
-                    "winmm.dll",
-                    "dbghelp.dll",
-                    "version.dll",
-                    "wininet.dll",
-                    "winhttp.dll",
-                    "OptiScaler.asi",
-                )
-                found_dll = next((name for name in proxy_names if (install_root / name).exists()), None)
-                if found_dll and (install_root / "OptiScaler.ini").exists():
-                    return {
-                        "status": "success",
-                        "appid": str(appid),
-                        "name": game_info["name"],
-                        "install_found": True,
-                        "patched": True,
-                        "dll_name": found_dll,
-                        "target_dir": str(install_root),
-                        "fsr4_variant": None,
-                        "fsr4_variant_label": None,
-                        "message": f"Patched ({found_dll}).",
-                    }
+                self._manual_unpatch_directory_impl(install_root)
                 return {
                     "status": "success",
                     "appid": str(appid),
                     "name": game_info["name"],
-                    "launch_options": "",
-                    "message": "No Framegen patch found for this game.",
+                    "launch_options": fallback_launch_options,
+                    "message": f"Unpatched {game_info['name']}.",
                 }
             metadata = self._read_marker(marker)
             target_dir = Path(metadata.get("target_dir", str(marker.parent)))
-            original_launch_options = str(metadata.get("original_launch_options") or "")
+            original_launch_options = str(metadata.get("original_launch_options") or "") or fallback_launch_options
             self._manual_unpatch_directory_impl(target_dir)
             try:
                 marker.unlink()

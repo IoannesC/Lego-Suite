@@ -1,6 +1,6 @@
 <img width="1672" height="941" alt="file_000000001834822f9cf25b1021da0124" src="https://github.com/user-attachments/assets/a18d2591-66ca-44b6-80e3-065768210b3a" />
 
-### <div align="center"> <h2> LeGO Suite v0.351 </h2> </div>
+### <div align="center"> <h2> LeGO Suite v0.412 </h2> </div>
 
 LeGO Suite is the all-in-one control suite designed to get the most out of your Legion Go on Linux.
 
@@ -45,7 +45,7 @@ Unifideck for managing games from non-Steam stores in Gamescope (the OptiScaler 
 [![Review and tutorial -Spanish-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
 <details>
-<summary><b>Notes on v0.351:</b></summary>
+<summary><b>Notes on v0.412:</b></summary>
    
 Added the OptiScaler Injector module, based on [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen), which injects OptiScaler into Steam games, Non-Steam games, and games installed via Unifideck. It detects games built with Unreal Engine to patch them properly.
 
@@ -79,7 +79,7 @@ There are two applications in one: a handy Decky Plugin and a Desktop Applicatio
 ### Installation
 
 ```bash
-curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Plugin-v0.351.zip -o /tmp/lego-plugin.zip && \
+curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Plugin-v0.412.zip -o /tmp/lego-plugin.zip && \
 sudo mkdir -p ~/homebrew/plugins/"LeGO Suite" && \
 sudo unzip -o /tmp/lego-plugin.zip -d ~/homebrew/plugins/"LeGO Suite" && \
 rm /tmp/lego-plugin.zip && \
@@ -133,7 +133,7 @@ And many other options for you to discover on your own.
 ### Installation
 
 ```bash
-curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Desktop-v0.351.zip -o /tmp/lego-desktop.zip && \
+curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Desktop-v0.412.zip -o /tmp/lego-desktop.zip && \
 mkdir -p /tmp/lego-desktop && \
 unzip -o /tmp/lego-desktop.zip -d /tmp/lego-desktop && \
 bash /tmp/lego-desktop/desktop/install_desktop_app.sh && \
@@ -164,7 +164,7 @@ Many thanks to all the authors, maintainers, and contributors of these open-sour
 
 <img width="1672" height="941" alt="file_000000001834822f9cf25b1021da0124" src="https://github.com/user-attachments/assets/a18d2591-66ca-44b6-80e3-065768210b3a" />
 
-### <div align="center"> <h2> LeGO Suite v0.351 </h2> </div>
+### <div align="center"> <h2> LeGO Suite v0.412 </h2> </div>
 
 LeGO Suite es la suite integral de control para sacarle el mayor provecho a tu Legion Go en Linux. 
 
@@ -210,7 +210,7 @@ Unifideck para la gestión de juegos de tiendas ajenas a Steam en el Gamescope (
 [![Review y tutorial -Español-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
 <details>
-<summary><b>Notas sobre la v0.351:</b></summary>
+<summary><b>Notas sobre la v0.412:</b></summary>
    
 Se añadió el módulo Otptiscaler Injector, basado en [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen) que inyecta optiscaler en juegos de Steam, juegos No Steam y juegos instalados por Unifideck. Detecta juegos desarrollados con Unreal Engine para parcharlos correctamente. 
 
@@ -244,7 +244,7 @@ Hay dos aplicaciones en una. Un práctico Plugin para Decky y una aplicación pa
 ### Instalación
 
 ```bash
-curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Plugin-v0.351.zip -o /tmp/lego-plugin.zip && \
+curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Plugin-v0.412.zip -o /tmp/lego-plugin.zip && \
 sudo mkdir -p ~/homebrew/plugins/"LeGO Suite" && \
 sudo unzip -o /tmp/lego-plugin.zip -d ~/homebrew/plugins/"LeGO Suite" && \
 rm /tmp/lego-plugin.zip && \
@@ -300,7 +300,7 @@ Y otras opciones más que podrás descubrir por ti mismo.
 ### Installation
 
 ```bash
-curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Desktop-v0.351.zip -o /tmp/lego-desktop.zip && \
+curl -L https://github.com/IoannesC/Lego-Suite/releases/latest/download/LeGO-Suite-Desktop-v0.412.zip -o /tmp/lego-desktop.zip && \
 mkdir -p /tmp/lego-desktop && \
 unzip -o /tmp/lego-desktop.zip -d /tmp/lego-desktop && \
 bash /tmp/lego-desktop/desktop/install_desktop_app.sh && \

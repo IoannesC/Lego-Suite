@@ -73,52 +73,82 @@ export const DEFAULT_PROXY_DLL: ProxyDllValue = "dxgi.dll";
 
 export const getFsr4VariantOptions = () => [
   {
-    value: "rdna23-int8",
-    label: t("OPTISCALER_FSR4_RDNA23_LABEL", "4.0.2c | RDNA2/3 Compatibility"),
-    hint: t("OPTISCALER_FSR4_RDNA23_HINT", "Older compatible runtime for RDNA2/3. In most cases, use the Valve 4.1.1 path for RDNA2 or the regular 4.1.1 driver override."),
+    value: "fsr412-int8-lite",
+    label: t("OPTISCALER_FSR4_412_LITE_LABEL", "4.1.2 | INT8 Lite (Handheld / APU)"),
+    hint: t("OPTISCALER_FSR4_412_LITE_HINT", "Uses OptiScaler 0.9.5's bundled FSR 4.1.2 (FFX 2.4 SDK, DX12 + Vulkan) forcing the lightweight INT8 Lite model (Fsr4ForceEnableInt8=3). Optimal for Legion Go (Z1E), Go S (Z2 Go), and Go 2 (Z2E)."),
   },
   {
     value: "rdna4-native",
-    label: t("OPTISCALER_FSR4_RDNA4_LABEL", "4.1.1 | FFX 2.3 SDK"),
-    hint: t("OPTISCALER_FSR4_RDNA4_HINT", "Uses OptiScaler 0.9.4's bundled FSR4.1.1 SDK upscaler. Official FSR4 support is RDNA4 (FP8) and RDNA3 desktop GPUs (INT8)."),
+    label: t("OPTISCALER_FSR4_RDNA4_LABEL", "4.1.2 | FFX 2.4 SDK (Auto)"),
+    hint: t("OPTISCALER_FSR4_RDNA4_HINT", "Uses OptiScaler 0.9.5's bundled FSR 4.1.2 (FFX 2.4 SDK, DX12 + Vulkan) with automatic hardware model selection (RDNA4 FP8, RX 7000 INT8, RX 6000 INT8, supported Ryzen AI / Z2 APUs)."),
+  },
+  {
+    value: "fsr412-int8-full",
+    label: t("OPTISCALER_FSR4_412_FULL_LABEL", "4.1.2 | INT8 Full (RDNA3 Quality)"),
+    hint: t("OPTISCALER_FSR4_412_FULL_HINT", "Uses FSR 4.1.2 forcing the full RDNA3 INT8 model (Fsr4ForceEnableInt8=1) for maximum image quality on Z1 Extreme / Z2 Extreme / RDNA3 at higher GPU cost."),
+  },
+  {
+    value: "fsr412-int8-rdna2",
+    label: t("OPTISCALER_FSR4_412_RDNA2_LABEL", "4.1.2 | INT8 RDNA2 (Z2 Go / RX 6000)"),
+    hint: t("OPTISCALER_FSR4_412_RDNA2_HINT", "Uses FSR 4.1.2 forcing the dedicated RDNA2 INT8 model (Fsr4ForceEnableInt8=2) for Legion Go S (Z2 Go) and RDNA2 GPUs."),
+  },
+  {
+    value: "rdna23-int8",
+    label: t("OPTISCALER_FSR4_RDNA23_LABEL", "4.0.2c | RDNA2/3 Compatibility"),
+    hint: t("OPTISCALER_FSR4_RDNA23_HINT", "Legacy 4.0.2c INT8 runtime for older Proton builds that do not yet include FFX 2.4 / VKD3D updates."),
   },
   {
     value: "rdna34-official-411",
     label: t("OPTISCALER_FSR4_RDNA34_LABEL", "4.1.1 | Driver Override"),
-    hint: t("OPTISCALER_FSR4_RDNA34_HINT", "Uses the final bundled FSR4.1.1 SDK upscaler plus the separately bundled 4.1.1 amdxcffx64.dll driver override."),
+    hint: t("OPTISCALER_FSR4_RDNA34_HINT", "Uses the bundled SDK upscaler plus the separately bundled 4.1.1 amdxcffx64.dll driver override."),
   },
   {
     value: "rdna2-valve-411-pre10",
     label: t("OPTISCALER_FSR4_RDNA2_VALVE_LABEL", "4.1.1 | Valve RDNA2 Compatibility"),
-    hint: t("OPTISCALER_FSR4_RDNA2_VALVE_HINT", "Uses the final bundled FSR4.1.1 SDK upscaler with the existing pre10 injector, Valve 4.1.1 amdxcffx64.dll, amdxc64.dll, and RDNA2-specific INI overrides."),
+    hint: t("OPTISCALER_FSR4_RDNA2_VALVE_HINT", "Legacy Valve RDNA2 path with pre10 injector, Valve 4.1.1 amdxcffx64.dll, amdxc64.dll, and RDNA2 INI overrides."),
   },
 ] as const;
 
 export const FSR4_VARIANT_OPTIONS = [
   {
-    value: "rdna23-int8",
-    label: "4.0.2c | RDNA2/3 Compatibility",
-    hint: "Older compatible runtime for RDNA2/3. In most cases, use the Valve 4.1.1 path for RDNA2 or the regular 4.1.1 driver override.",
+    value: "fsr412-int8-lite",
+    label: "4.1.2 | INT8 Lite (Handheld / APU)",
+    hint: "Uses OptiScaler 0.9.5's bundled FSR 4.1.2 (FFX 2.4 SDK, DX12 + Vulkan) forcing the lightweight INT8 Lite model (Fsr4ForceEnableInt8=3). Optimal for Legion Go (Z1E), Go S (Z2 Go), and Go 2 (Z2E).",
   },
   {
     value: "rdna4-native",
-    label: "4.1.1 | FFX 2.3 SDK",
-    hint: "Uses OptiScaler 0.9.4's bundled FSR4.1.1 SDK upscaler. Official FSR4 support is RDNA4 (FP8) and RDNA3 desktop GPUs (INT8).",
+    label: "4.1.2 | FFX 2.4 SDK (Auto)",
+    hint: "Uses OptiScaler 0.9.5's bundled FSR 4.1.2 (FFX 2.4 SDK, DX12 + Vulkan) with automatic hardware model selection (RDNA4 FP8, RX 7000 INT8, RX 6000 INT8, supported Ryzen AI / Z2 APUs).",
+  },
+  {
+    value: "fsr412-int8-full",
+    label: "4.1.2 | INT8 Full (RDNA3 Quality)",
+    hint: "Uses FSR 4.1.2 forcing the full RDNA3 INT8 model (Fsr4ForceEnableInt8=1) for maximum image quality on Z1 Extreme / Z2 Extreme / RDNA3 at higher GPU cost.",
+  },
+  {
+    value: "fsr412-int8-rdna2",
+    label: "4.1.2 | INT8 RDNA2 (Z2 Go / RX 6000)",
+    hint: "Uses FSR 4.1.2 forcing the dedicated RDNA2 INT8 model (Fsr4ForceEnableInt8=2) for Legion Go S (Z2 Go) and RDNA2 GPUs.",
+  },
+  {
+    value: "rdna23-int8",
+    label: "4.0.2c | RDNA2/3 Compatibility",
+    hint: "Legacy 4.0.2c INT8 runtime for older Proton builds that do not yet include FFX 2.4 / VKD3D updates.",
   },
   {
     value: "rdna34-official-411",
     label: "4.1.1 | Driver Override",
-    hint: "Uses the final bundled FSR4.1.1 SDK upscaler plus the separately bundled 4.1.1 amdxcffx64.dll driver override.",
+    hint: "Uses the bundled SDK upscaler plus the separately bundled 4.1.1 amdxcffx64.dll driver override.",
   },
   {
     value: "rdna2-valve-411-pre10",
     label: "4.1.1 | Valve RDNA2 Compatibility",
-    hint: "Uses the final bundled FSR4.1.1 SDK upscaler with the existing pre10 injector, Valve 4.1.1 amdxcffx64.dll, amdxc64.dll, and RDNA2-specific INI overrides.",
+    hint: "Legacy Valve RDNA2 path with pre10 injector, Valve 4.1.1 amdxcffx64.dll, amdxc64.dll, and RDNA2 INI overrides.",
   },
 ] as const;
 
 export type Fsr4VariantValue = typeof FSR4_VARIANT_OPTIONS[number]["value"];
-export const DEFAULT_FSR4_VARIANT: Fsr4VariantValue = "rdna23-int8";
+export const DEFAULT_FSR4_VARIANT: Fsr4VariantValue = "fsr412-int8-lite";
 
 // Common timeout values
 export const TIMEOUTS = {

@@ -13,6 +13,8 @@ import { OptiScalerWiki } from "./OptiScalerWiki";
 import { UninstallButton } from "./UninstallButton";
 import { ManualPatchControls } from "./CustomPathOverride";
 import { SteamGamePatcher } from "./SteamGamePatcher";
+import { LsfgVkLinkSection } from "./LsfgVkLinkSection";
+import { GameInfo } from "../types";
 
 interface FgmodInfo {
   exists: boolean;
@@ -30,6 +32,9 @@ interface OptiScalerControlsProps {
   setDllName: (dll: string) => void;
   fsr4Variant: string;
   setFsr4Variant: (variant: string) => void;
+  defaultAppId?: string;
+  selectedGame?: GameInfo | null;
+  onLaunchOptionsUpdated?: (appid: string, newOptions: string) => void;
 }
 
 export function OptiScalerControls({
@@ -40,6 +45,9 @@ export function OptiScalerControls({
   setDllName,
   fsr4Variant,
   setFsr4Variant,
+  defaultAppId = "",
+  selectedGame = null,
+  onLaunchOptionsUpdated,
 }: OptiScalerControlsProps) {
   const [installing, setInstalling] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
@@ -125,10 +133,18 @@ export function OptiScalerControls({
 
   const fsr4Options = getFsr4VariantOptions();
   const proxyDllOptions = getProxyDllOptions();
-  const installedVariantLabel = fgmodInfo?.selected_fsr4_variant_label || fsr4Options.find((option) => option.value === fsr4Variant)?.label;
+  const installedVariantLabel =
+    fsr4Options.find((option) => option.value === fsr4Variant)?.label ||
+    fsr4Options.find((option) => option.value === fgmodInfo?.selected_fsr4_variant)?.label ||
+    fgmodInfo?.selected_fsr4_variant_label;
 
   return (
     <PanelSection>
+      <LsfgVkLinkSection
+        selectedGame={selectedGame}
+        onLaunchOptionsUpdated={onLaunchOptionsUpdated}
+      />
+
       <InstallationStatus 
         pathExists={pathExists}
         installing={installing}
@@ -175,7 +191,7 @@ export function OptiScalerControls({
       )}
 
       {pathExists === true && (
-        <SteamGamePatcher dllName={dllName} fsr4Variant={fsr4Variant} />
+        <SteamGamePatcher dllName={dllName} fsr4Variant={fsr4Variant} defaultAppId={defaultAppId} />
       )}
 
       <ClipboardCommands pathExists={pathExists} dllName={dllName} />

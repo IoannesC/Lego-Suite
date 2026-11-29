@@ -8,8 +8,10 @@ export interface ApiResponse {
 
 export interface GameInfo {
   appid: string | number;
+  launcher_appid?: string;
   name: string;
-  source?: "steam" | "unifideck" | "non_steam";
+  install_found?: boolean;
+  source?: "steam" | "unifideck" | "nonsteamlaunchers" | "non_steam";
   launch_options?: string;
   install_dir?: string;
 }

@@ -2,10 +2,15 @@ import { FC } from "react";
 import { PanelSection, PanelSectionRow, ButtonItem } from "@decky/ui";
 import { useState, useEffect } from "react";
 import { OptiScalerControls } from "./components";
-import { InstalledGamesSection } from "./components/InstalledGamesSection";
+import {
+  InstalledGamesSection,
+  getLastSelectedGameInfo,
+  updateLastSelectedGameLaunchOptions,
+} from "./components/InstalledGamesSection";
 import { checkFGModPath } from "./api";
 import { safeAsyncOperation } from "./utils";
-import { TIMEOUTS, DEFAULT_PROXY_DLL, DEFAULT_FSR4_VARIANT } from "./utils/constants";
+import { TIMEOUTS, DEFAULT_PROXY_DLL, DEFAULT_FSR4_VARIANT, FSR4_VARIANT_OPTIONS } from "./utils/constants";
+import { GameInfo } from "./types";
 import t from "../i18n/i18n";
 
 type FgmodInfo = {
@@ -16,12 +21,72 @@ type FgmodInfo = {
   install_manifest_present?: boolean;
 };
 
+let lastDllName: string = DEFAULT_PROXY_DLL;
+let lastFsr4Variant: string = DEFAULT_FSR4_VARIANT;
+let lastFsr4VariantUserSet: boolean = false;
+let lastShowOptions: boolean = false;
+let lastSelectedAppId: string = "";
+let lastPathExists: boolean | null = null;
+let lastFgmodInfo: FgmodInfo | null = null;
+
+const isKnownFsr4Variant = (variant?: string | null): variant is string =>
+  Boolean(variant && FSR4_VARIANT_OPTIONS.some((o) => o.value === variant));
+
+export function primeOptiscalerFgmodStatus(info: FgmodInfo): void {
+  lastFgmodInfo = info;
+  lastPathExists = info.exists;
+  if (!lastFsr4VariantUserSet && isKnownFsr4Variant(info.selected_fsr4_variant)) {
+    lastFsr4Variant = info.selected_fsr4_variant;
+  }
+}
+
 export const OptiscalerInjectorTab: FC = () => {
-  const [pathExists, setPathExists] = useState<boolean | null>(null);
-  const [fgmodInfo, setFgmodInfo] = useState<FgmodInfo | null>(null);
-  const [dllName, setDllName] = useState<string>(DEFAULT_PROXY_DLL);
-  const [fsr4Variant, setFsr4Variant] = useState<string>(DEFAULT_FSR4_VARIANT);
-  const [showOptions, setShowOptions] = useState(false);
+  const [pathExists, setPathExistsState] = useState<boolean | null>(() => lastPathExists);
+  const [fgmodInfo, setFgmodInfoState] = useState<FgmodInfo | null>(() => lastFgmodInfo);
+  const [dllName, setDllNameState] = useState<string>(() => lastDllName);
+  const [fsr4Variant, setFsr4VariantState] = useState<string>(() => lastFsr4Variant);
+  const [showOptions, setShowOptionsState] = useState<boolean>(() => lastShowOptions);
+  const [selectedAppId, setSelectedAppIdState] = useState<string>(() => lastSelectedAppId);
+  const [selectedGame, setSelectedGameState] = useState<GameInfo | null>(() => getLastSelectedGameInfo());
+
+  const setPathExists = (exists: boolean | null) => {
+    lastPathExists = exists;
+    setPathExistsState((prev) => (prev === exists ? prev : exists));
+  };
+
+  const setDllName = (dll: string) => {
+    lastDllName = dll;
+    setDllNameState(dll);
+  };
+
+  const setFsr4Variant = (variant: string) => {
+    lastFsr4VariantUserSet = true;
+    lastFsr4Variant = variant;
+    setFsr4VariantState(variant);
+  };
+
+  const handleSelectGame = (appid: string, game?: GameInfo | null) => {
+    lastSelectedAppId = appid;
+    setSelectedAppIdState(appid);
+    setSelectedGameState(game ?? null);
+  };
+
+  const handleLaunchOptionsUpdated = (appid: string, newOptions: string) => {
+    updateLastSelectedGameLaunchOptions(appid, newOptions);
+    setSelectedGameState((prev) =>
+      prev && String(prev.appid) === String(appid)
+        ? { ...prev, launch_options: newOptions }
+        : prev
+    );
+  };
+
+  const toggleShowOptions = () => {
+    setShowOptionsState((prev) => {
+      const next = !prev;
+      lastShowOptions = next;
+      return next;
+    });
+  };
 
   useEffect(() => {
     const checkPath = async () => {
@@ -30,11 +95,18 @@ export const OptiscalerInjectorTab: FC = () => {
         'OptiscalerInjectorTab -> checkPath'
       );
       if (result) {
-        setFgmodInfo((prev) => {
+        setFgmodInfoState((prev) => {
           if (prev && JSON.stringify(prev) === JSON.stringify(result)) return prev;
+          lastFgmodInfo = result;
           return result;
         });
-        setPathExists((prev) => (prev === result.exists ? prev : result.exists));
+        if (!lastFsr4VariantUserSet && isKnownFsr4Variant(result.selected_fsr4_variant)) {
+          lastFsr4Variant = result.selected_fsr4_variant;
+          setFsr4VariantState((prev) =>
+            prev === result.selected_fsr4_variant ? prev : result.selected_fsr4_variant!
+          );
+        }
+        setPathExists(result.exists);
       }
     };
     
@@ -47,12 +119,16 @@ export const OptiscalerInjectorTab: FC = () => {
     <>
       {pathExists === true ? (
         <>
-          <InstalledGamesSection dllName={dllName} fsr4Variant={fsr4Variant} />
+          <InstalledGamesSection
+            dllName={dllName}
+            fsr4Variant={fsr4Variant}
+            onSelectGame={handleSelectGame}
+          />
           <PanelSection>
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                onClick={() => setShowOptions((prev) => !prev)}
+                onClick={toggleShowOptions}
               >
                 {showOptions ? t("OPTISCALER_OPTIONS_OPEN", "Options ▾") : t("OPTISCALER_OPTIONS_CLOSED", "Options ▸")}
               </ButtonItem>
@@ -67,6 +143,9 @@ export const OptiscalerInjectorTab: FC = () => {
               setDllName={setDllName}
               fsr4Variant={fsr4Variant}
               setFsr4Variant={setFsr4Variant}
+              defaultAppId={selectedAppId}
+              selectedGame={selectedGame}
+              onLaunchOptionsUpdated={handleLaunchOptionsUpdated}
             />
           ) : null}
         </>

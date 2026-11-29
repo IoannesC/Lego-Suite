@@ -1,4 +1,5 @@
 import os
+import glob
 import time
 from time import sleep
 import asyncio
@@ -45,6 +46,7 @@ import controllers
 import controller_settings as remapper_settings
 import inputplumber_utils
 import css_loader_utils
+import lsfg_vk
 
 class Plugin:
   _optiscaler = optiscaler_injector.OptiscalerInjectorModule()
@@ -61,6 +63,11 @@ class Plugin:
 
   async def set_optiscaler_enabled(self, enabled: bool) -> bool:
     persist_setting('optiscalerEnabled', bool(enabled))
+    if enabled:
+      try:
+        self._optiscaler._start_background_games_scan()
+      except Exception:
+        pass
     return bool(enabled)
 
   async def extract_static_optiscaler(self, *args, **kwargs):
@@ -109,6 +116,15 @@ class Plugin:
 
   async def unpatch_game(self, *args, **kwargs):
     return await self._optiscaler.unpatch_game(*args, **kwargs)
+
+  async def get_lsfg_game_status(self, *args, **kwargs):
+    return lsfg_vk.get_lsfg_game_status(*args, **kwargs)
+
+  async def link_game_lsfg(self, *args, **kwargs):
+    return lsfg_vk.link_game_lsfg(*args, **kwargs)
+
+  async def unlink_game_lsfg(self, *args, **kwargs):
+    return lsfg_vk.unlink_game_lsfg(*args, **kwargs)
 
 
   async def log_info(self, info):
@@ -195,7 +211,7 @@ class Plugin:
       settings['optiscalerEnabled'] = settings.get('optiscalerEnabled', True)
       settings['systemLanguage'] = i18n.get_current_language()
       settings['language'] = i18n.get_current_language()
-      settings['pluginVersionNum'] = '0.351'
+      settings['pluginVersionNum'] = '0.412'
 
       try:
         egpu_st = egpu_utils.get_egpu_status()
@@ -865,6 +881,7 @@ class Plugin:
     "get_inputplumber_info",
     "get_power_control_info",
     "get_settings",
+    "get_system_resources",
     "get_temperatures",
     "persist_cpu_boost",
     "persist_smt",
@@ -874,9 +891,12 @@ class Plugin:
     "save_controller_settings",
     "save_fan_settings",
     "save_rgb_settings",
+    "save_settings",
     "set_charge_limit",
+    "set_epp",
     "set_inputplumber_mode",
     "set_inputplumber_profiles",
+    "set_power_governor",
     "set_power_led",
     "set_rumble_intensity",
     "set_setting",
@@ -959,10 +979,17 @@ class Plugin:
     try:
       import secrets
       self._rpc_token = secrets.token_hex(32)
-      self._rpc_token_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".rpc_token")
-      fd = os.open(self._rpc_token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-      with os.fdopen(fd, "w") as f:
-        f.write(self._rpc_token)
+      self._rpc_token_paths = [os.path.join(os.path.dirname(os.path.abspath(__file__)), ".rpc_token")]
+      settings_dir = getattr(decky_plugin, "DECKY_PLUGIN_SETTINGS_DIR", None)
+      if settings_dir and os.path.isdir(settings_dir):
+        self._rpc_token_paths.append(os.path.join(settings_dir, ".rpc_token"))
+      for t_path in self._rpc_token_paths:
+        try:
+          fd = os.open(t_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "w") as f:
+            f.write(self._rpc_token)
+        except Exception:
+          pass
       self._rpc_server = await asyncio.start_server(
         self._handle_desktop_rpc, '127.0.0.1', 47392
       )
@@ -1013,11 +1040,12 @@ class Plugin:
     if hasattr(self, '_rpc_server') and self._rpc_server:
       self._rpc_server.close()
       await self._rpc_server.wait_closed()
-    if hasattr(self, '_rpc_token_path') and os.path.exists(self._rpc_token_path):
-      try:
-        os.remove(self._rpc_token_path)
-      except Exception:
-        pass
+    for t_path in getattr(self, '_rpc_token_paths', []):
+      if os.path.exists(t_path):
+        try:
+          os.remove(t_path)
+        except Exception:
+          pass
     if hasattr(self, '_backlight_task'):
       self._backlight_task.cancel()
     if hasattr(self, '_charge_limit_task'):

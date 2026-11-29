@@ -116,14 +116,20 @@ rm -f "nvapi64.dll" "fakenvapi.ini" "fakenvapi.log"
 # === Remove Supporting Libraries ===
 echo " Removing supporting libraries..."
 rm -f "nvngx.dll" "nvngx.ini" "amdxcffx64.dll" "amdxc64.dll"
-# Only remove files if backups exist (to avoid removing restored originals)
+# Only remove files if backups exist or if they match the managed fgmod bundle
 [[ -f "libxess.dll.b" ]] && rm -f "libxess.dll"
 [[ -f "libxess_dx11.dll.b" ]] && rm -f "libxess_dx11.dll"
 [[ -f "libxess_fg.dll.b" ]] && rm -f "libxess_fg.dll"
 [[ -f "libxell.dll.b" ]] && rm -f "libxell.dll"
 [[ -f "amd_fidelityfx_dx12.dll.b" ]] && rm -f "amd_fidelityfx_dx12.dll"
 [[ -f "amd_fidelityfx_framegeneration_dx12.dll.b" ]] && rm -f "amd_fidelityfx_framegeneration_dx12.dll"
+if [[ -f "amd_fidelityfx_framegeneration_vk.dll.b" ]] || { [[ -f "$HOME/fgmod/amd_fidelityfx_framegeneration_vk.dll" && -f "amd_fidelityfx_framegeneration_vk.dll" ]] && cmp -s "amd_fidelityfx_framegeneration_vk.dll" "$HOME/fgmod/amd_fidelityfx_framegeneration_vk.dll"; }; then
+  rm -f "amd_fidelityfx_framegeneration_vk.dll"
+fi
 [[ -f "amd_fidelityfx_upscaler_dx12.dll.b" ]] && rm -f "amd_fidelityfx_upscaler_dx12.dll"
+if [[ -f "amd_fidelityfx_upscaler_vk.dll.b" ]] || { [[ -f "$HOME/fgmod/amd_fidelityfx_upscaler_vk.dll" && -f "amd_fidelityfx_upscaler_vk.dll" ]] && cmp -s "amd_fidelityfx_upscaler_vk.dll" "$HOME/fgmod/amd_fidelityfx_upscaler_vk.dll"; }; then
+  rm -f "amd_fidelityfx_upscaler_vk.dll"
+fi
 [[ -f "amdxcffx64.dll.b" ]] && rm -f "amdxcffx64.dll"
 [[ -f "amdxc64.dll.b" ]] && rm -f "amdxc64.dll"
 [[ -f "amd_fidelityfx_vk.dll.b" ]] && rm -f "amd_fidelityfx_vk.dll"
@@ -152,7 +158,7 @@ rm -f "dlssg_to_fsr3_amd_is_better-3.0.dll"
 
 # === Restore Original DLLs ===
 echo " Restoring original DLLs..."
-restorable_dlls=("dxgi.dll" "winmm.dll" "dbghelp.dll" "version.dll" "wininet.dll" "winhttp.dll" "OptiScaler.asi" "d3dcompiler_47.dll" "amd_fidelityfx_dx12.dll" "amd_fidelityfx_framegeneration_dx12.dll" "amd_fidelityfx_upscaler_dx12.dll" "amdxcffx64.dll" "amdxc64.dll" "amd_fidelityfx_vk.dll" "libxess.dll" "libxess_dx11.dll" "libxess_fg.dll" "libxell.dll")
+restorable_dlls=("dxgi.dll" "winmm.dll" "dbghelp.dll" "version.dll" "wininet.dll" "winhttp.dll" "OptiScaler.asi" "d3dcompiler_47.dll" "amd_fidelityfx_dx12.dll" "amd_fidelityfx_framegeneration_dx12.dll" "amd_fidelityfx_framegeneration_vk.dll" "amd_fidelityfx_upscaler_dx12.dll" "amd_fidelityfx_upscaler_vk.dll" "amdxcffx64.dll" "amdxc64.dll" "amd_fidelityfx_vk.dll" "libxess.dll" "libxess_dx11.dll" "libxess_fg.dll" "libxell.dll")
 for dll in "${restorable_dlls[@]}"; do
   if [[ -f "${dll}.b" ]]; then
     mv "${dll}.b" "$dll"
