@@ -44,6 +44,18 @@ Unifideck for managing games from non-Steam stores in Gamescope (the OptiScaler 
 
 [![Review and tutorial -Spanish-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
+
+<details>
+<summary><b>Notes on v0.412:</b></summary>
+   
+Added support for OptiScaler 0.95 and the new FSR 4.1.2 version, along with integration for Decky LSFG and Lossless Scaling, making LeGO Suite the all-in-one app for upscaling (and pretty much everything else).
+
+<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
+
+The new `wayland_wm.py` module automatically detects whether Qt is running on native Wayland or X11/XWayland, making SteamOS and Bazzite compatibility a reality.
+</details>
+
+
 <details>
 <summary><b>Notes on v0.351:</b></summary>
    
@@ -90,6 +102,11 @@ sudo systemctl restart plugin_loader
 ### 1. TDP (Power and Fan Control)
    
 TDP Control: Global and per-game TDP adjustment (Lenovo WMI and `ryzenadj`).
+
+Support for OptiScaler 0.95 and the new FSR 4.1.2 version, along with integration for Decky LSFG and Lossless Scaling, making LeGO Suite the all-in-one app for upscaling on Linux (and pretty much everything else) -v0.412-.
+
+<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
+
 
 GPU Control: Battery, Balance, Frequency Range, Fixed Frequency modes, and external eGPU detection/integration.
 
@@ -210,6 +227,16 @@ Unifideck para la gestión de juegos de tiendas ajenas a Steam en el Gamescope (
 [![Review y tutorial -Español-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
 <details>
+<summary><b>Notas sobre la v0.412:</b></summary>
+   
+Se añadió soporte para Optiscaler 0.95 y nuevas version de FSR 4.1.2, y la vinculación con Decky LSFG y Lossless Scalling, haciendo a Lego Suite la app integral en lo que ha reescalado se refiere (Y en casi todo).
+
+<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
+
+El nuevo módulo wayland_wm.py detecta automáticamente si Qt corre sobre Wayland nativo o X11/XWayland por lo que la compatibilidad con Steam OS y Bazzite es una realidad.
+</details>
+
+<details>
 <summary><b>Notas sobre la v0.351:</b></summary>
    
 Se añadió el módulo Otptiscaler Injector, basado en [Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen) que inyecta optiscaler en juegos de Steam, juegos No Steam y juegos instalados por Unifideck. Detecta juegos desarrollados con Unreal Engine para parcharlos correctamente. 
@@ -264,9 +291,11 @@ Implementada en v0.198
 
 <img width="300" height="381" alt="Captura de pantalla_20261113_093423" src="https://github.com/user-attachments/assets/65ad3dfe-0099-4bb4-ad71-357f19edd0ef" />
 
-
-
 Al conectar una eGPU, el Plugin detecta en tiempo real la conexión, y si activas la opción, te permite crear perfiles de TDP exclusivos con la eGPU conectada. 
+
+Soporte para Optiscaler 0.95 y nuevas version de FSR 4.1.2, y la vinculación con Decky LSFG y Lossless Scalling, haciendo a Lego Suite la app integral en lo que ha reescalado se refiere en Linux (Y en casi todo) -v.0412-.
+
+<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
 
 Perfiles específicos de TDP por juego, por juegos con carga al alimentador de corriente y con eGPU conectada (Excluyentes entre sí). 
 
