@@ -10,7 +10,7 @@ import {
 import { checkFGModPath } from "./api";
 import { safeAsyncOperation } from "./utils";
 import { TIMEOUTS, DEFAULT_PROXY_DLL, DEFAULT_FSR4_VARIANT, FSR4_VARIANT_OPTIONS } from "./utils/constants";
-import { GameInfo } from "./types";
+import { GameInfo } from "./types/index";
 import t from "../i18n/i18n";
 
 type FgmodInfo = {

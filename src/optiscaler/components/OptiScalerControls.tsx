@@ -14,7 +14,7 @@ import { UninstallButton } from "./UninstallButton";
 import { ManualPatchControls } from "./CustomPathOverride";
 import { SteamGamePatcher } from "./SteamGamePatcher";
 import { LsfgVkLinkSection } from "./LsfgVkLinkSection";
-import { GameInfo } from "../types";
+import { GameInfo } from "../types/index";
 
 interface FgmodInfo {
   exists: boolean;

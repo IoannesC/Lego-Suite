@@ -1,5 +1,5 @@
 import { callable } from "@decky/api";
-import { GameInfo } from "../types";
+import { GameInfo } from "../types/index";
 
 export const runInstallFGMod = callable<
   [selected_default_variant?: string],

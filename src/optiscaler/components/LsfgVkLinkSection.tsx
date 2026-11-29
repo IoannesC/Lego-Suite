@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ButtonItem, Field, PanelSectionRow } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { getLsfgGameStatus, linkGameLsfg, unlinkGameLsfg } from "../api";
-import { GameInfo } from "../types";
+import { GameInfo } from "../types/index";
 import t from "../../i18n/i18n";
 
 export const readLiveAppLaunchOptions = (
