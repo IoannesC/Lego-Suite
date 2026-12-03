@@ -103,6 +103,8 @@ sudo systemctl restart plugin_loader
    
 TDP Control: Global and per-game TDP adjustment (Lenovo WMI and `ryzenadj`).
 
+### 2. Upscaling and Framegeneration on Games.
+
 Support for OptiScaler 0.95 and the new FSR 4.1.2 version, along with integration for Decky LSFG and Lossless Scaling, making LeGO Suite the all-in-one app for upscaling on Linux (and pretty much everything else) -v0.412-.
 
 <img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
@@ -129,7 +131,7 @@ Real-time CPU and GPU temperatures, plus fan RPM.
 Battery Charge Limit (80%): Battery protection via Lenovo ACPI calls.
 Advanced Options: Background TDP polling, AC profiles, experimental undervolting via `ryzenadj`, and suspend/resume handling.
 
-### 2. Controls (Controllers and Lighting)
+### 3. Controls (Controllers and Lighting)
 
 Controller RGB Lighting: Control of the power LED and controller RGB rings (Solid, Dynamic, Pulse, Spiral modes, brightness, speed, hue, and per-game profiles).
 
@@ -293,6 +295,8 @@ Implementada en v0.198
 
 Al conectar una eGPU, el Plugin detecta en tiempo real la conexión, y si activas la opción, te permite crear perfiles de TDP exclusivos con la eGPU conectada. 
 
+### 2. Reescalado y generación de Frames en juegos.
+   
 Soporte para Optiscaler 0.95 y nuevas version de FSR 4.1.2, y la vinculación con Decky LSFG y Lossless Scalling, haciendo a Lego Suite la app integral en lo que ha reescalado se refiere en Linux (Y en casi todo) -v.0412-.
 
 <img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
@@ -308,7 +312,7 @@ Temperatura de CPU y GPU en tiempo real, y RPM del ventilador.
 Límite de Carga de Batería (80%): Protección de batería mediante llamadas ACPI de Lenovo.
 Opciones Avanzadas: Polling de TDP en segundo plano, perfiles AC, undervolt experimental vía `ryzenadj`, y manejo de suspensión/reanudación.
 
-### 2. Controles (Mandos e Iluminación)
+### 3. Controles (Mandos e Iluminación)
 
 Iluminación RGB de Controles: Control del LED de encendido y anillos RGB de los mandos (modos Solid, Dynamic, Pulse, Spiral, brillo, velocidad, tono/hue y perfiles por juego).
 
