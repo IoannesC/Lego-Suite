@@ -99,8 +99,14 @@ export const InputPlumberSubmenu: React.FC<{
   };
 
   const handleToggleProfile = async (profId: string, checked: boolean) => {
+    const conflicts: Record<string, string[]> = {
+      swap_menu_buttons: ["swap_select_start", "swap_guide_quickaccess"],
+      swap_select_start: ["swap_menu_buttons"],
+      swap_guide_quickaccess: ["swap_menu_buttons"],
+    };
+    const incompatible = checked ? (conflicts[profId] || []) : [];
     const next = checked
-      ? [...activeProfiles.filter((id) => id !== profId), profId]
+      ? [...activeProfiles.filter((id) => id !== profId && !incompatible.includes(id)), profId]
       : activeProfiles.filter((id) => id !== profId);
     setActiveProfiles(next);
     try {

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ConfirmModal, showModal } from "@decky/ui";
+import manifest from "@decky/manifest";
 import {
   resetSettings,
   checkRyzenadjCoall,
@@ -45,7 +47,7 @@ const OtaUpdates = () => {
             label={t("SYSTEM_INFO_INSTALLED_VERSION", "Version")}
             bottomSeparator="none"
           >
-            0.412
+            {manifest.version}
           </DeckyField>
         </DeckyRow>
         <DeckyRow>
@@ -89,10 +91,22 @@ const OtaUpdates = () => {
         </DeckyRow>
         <DeckyRow>
           <DeckyButton
-            onClick={async () => {
-              setResetSettingsInProgress(true);
-              await resetSettings();
-              setResetSettingsInProgress(false);
+            onClick={() => {
+              showModal(
+                <ConfirmModal
+                  strTitle={t("SYSTEM_INFO_RESET_SETTINGS", "Reset Plugin Settings")}
+                  strDescription={t(
+                    "SYSTEM_INFO_RESET_WARNING",
+                    "WARNING! This permanently deletes your current settings. This will also restart the Steam client, no Steam data will be affected.",
+                  )}
+                  strOKButtonText={t("SYSTEM_INFO_DELETE_SETTINGS", "Delete settings")}
+                  onOK={async () => {
+                    setResetSettingsInProgress(true);
+                    await resetSettings();
+                    setResetSettingsInProgress(false);
+                  }}
+                />,
+              );
             }}
             style={{
               width: "100%",
@@ -109,16 +123,28 @@ const OtaUpdates = () => {
         </DeckyRow>
         <DeckyRow>
           <DeckyButton
-            onClick={async () => {
-              setClearGameInProgress(true);
-              try {
-                await clearGameProfiles();
-              } catch (e) {
-                console.error("clearGameProfiles error", e);
-              }
-              setClearGameInProgress(false);
-              setGameClearedMsg(true);
-              setTimeout(() => setGameClearedMsg(false), 2500);
+            onClick={() => {
+              showModal(
+                <ConfirmModal
+                  strTitle={systemLang === "es" ? "Borrar perfiles de juego" : "Delete game profiles"}
+                  strDescription={
+                    systemLang === "es"
+                      ? "¿Seguro que deseas borrar todos los perfiles de TDP por juego?"
+                      : "Are you sure you want to delete all per-game TDP profiles?"
+                  }
+                  onOK={async () => {
+                    setClearGameInProgress(true);
+                    try {
+                      await clearGameProfiles();
+                    } catch (e) {
+                      console.error("clearGameProfiles error", e);
+                    }
+                    setClearGameInProgress(false);
+                    setGameClearedMsg(true);
+                    setTimeout(() => setGameClearedMsg(false), 2500);
+                  }}
+                />,
+              );
             }}
             style={{
               width: "100%",
@@ -137,16 +163,28 @@ const OtaUpdates = () => {
         </DeckyRow>
         <DeckyRow>
           <DeckyButton
-            onClick={async () => {
-              setClearAcInProgress(true);
-              try {
-                await clearAcProfiles();
-              } catch (e) {
-                console.error("clearAcProfiles error", e);
-              }
-              setClearAcInProgress(false);
-              setAcClearedMsg(true);
-              setTimeout(() => setAcClearedMsg(false), 2500);
+            onClick={() => {
+              showModal(
+                <ConfirmModal
+                  strTitle={systemLang === "es" ? "Borrar perfiles AC" : "Delete AC profiles"}
+                  strDescription={
+                    systemLang === "es"
+                      ? "¿Seguro que deseas borrar todos los perfiles de TDP en corriente AC?"
+                      : "Are you sure you want to delete all AC power TDP profiles?"
+                  }
+                  onOK={async () => {
+                    setClearAcInProgress(true);
+                    try {
+                      await clearAcProfiles();
+                    } catch (e) {
+                      console.error("clearAcProfiles error", e);
+                    }
+                    setClearAcInProgress(false);
+                    setAcClearedMsg(true);
+                    setTimeout(() => setAcClearedMsg(false), 2500);
+                  }}
+                />,
+              );
             }}
             style={{
               width: "100%",
@@ -165,16 +203,28 @@ const OtaUpdates = () => {
         </DeckyRow>
         <DeckyRow>
           <DeckyButton
-            onClick={async () => {
-              setClearEgpuInProgress(true);
-              try {
-                await clearEgpuProfiles();
-              } catch (e) {
-                console.error("clearEgpuProfiles error", e);
-              }
-              setClearEgpuInProgress(false);
-              setEgpuClearedMsg(true);
-              setTimeout(() => setEgpuClearedMsg(false), 2500);
+            onClick={() => {
+              showModal(
+                <ConfirmModal
+                  strTitle={systemLang === "es" ? "Borrar perfiles eGPU" : "Delete eGPU profiles"}
+                  strDescription={
+                    systemLang === "es"
+                      ? "¿Seguro que deseas borrar todos los perfiles de TDP para eGPU?"
+                      : "Are you sure you want to delete all eGPU TDP profiles?"
+                  }
+                  onOK={async () => {
+                    setClearEgpuInProgress(true);
+                    try {
+                      await clearEgpuProfiles();
+                    } catch (e) {
+                      console.error("clearEgpuProfiles error", e);
+                    }
+                    setClearEgpuInProgress(false);
+                    setEgpuClearedMsg(true);
+                    setTimeout(() => setEgpuClearedMsg(false), 2500);
+                  }}
+                />,
+              );
             }}
             style={{
               width: "100%",

@@ -207,7 +207,8 @@ def read():
     if d.startswith("{") and d.endswith("}\0"):
         bs = d[1:-2].split(", ")
         return bytes(int(b, 16) for b in bs)
-    assert False, f"Return value '{d}' supported yet or was truncated."    
+    decky_plugin.logger.error(f"ACPI call return value '{d}' not supported or was truncated.")
+    return None
 
 def set_feature(id: int, value: int):
     return call(

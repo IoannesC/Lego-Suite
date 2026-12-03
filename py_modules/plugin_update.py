@@ -34,7 +34,7 @@ def ota_update():
   return False
 
 def get_latest_version():
-  return "0.412"
+  return "0.430"
 
 def reset_settings():
   try:

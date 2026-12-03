@@ -37,7 +37,7 @@ class ControllerShortcutThread(QThread):
                         d = evdev.InputDevice(path)
                         caps = d.capabilities()
                         key_caps = caps.get(evdev.ecodes.EV_KEY, [])
-                        if evdev.ecodes.BTN_MODE in key_caps or evdev.ecodes.BTN_SELECT in key_caps:
+                        if evdev.ecodes.BTN_MODE in key_caps:
                             devices[d.fd] = d
                     except Exception:
                         pass
@@ -61,7 +61,7 @@ class ControllerShortcutThread(QThread):
                         try:
                             for ev in dev.read():
                                 if ev.type == evdev.ecodes.EV_KEY and ev.value == 1:
-                                    if ev.code in (evdev.ecodes.BTN_MODE, evdev.ecodes.BTN_SELECT):
+                                    if ev.code == evdev.ecodes.BTN_MODE:
                                         now = time.time()
                                         if self.enabled and (now - last_trigger_time > 0.4):
                                             last_trigger_time = now
@@ -101,6 +101,7 @@ class TelemetryMonitorThread(QThread):
         self.charge_limit_enabled = False
         self._prev_cpu_times = None
         self._last_charge_enforce = 0.0
+        self._last_ip_enforce = 0.0
 
     def stop(self):
         self._running = False
@@ -160,6 +161,15 @@ class TelemetryMonitorThread(QThread):
                 self._last_charge_enforce = now
                 try:
                     self.backend.call("set_charge_limit", True, 80)
+                except Exception:
+                    pass
+
+            if not self.backend.rpc_available and (now - self._last_ip_enforce >= 4.0):
+                self._last_ip_enforce = now
+                try:
+                    import inputplumber_utils
+                    if inputplumber_utils.is_service_active():
+                        inputplumber_utils.ensure_saved_state_applied()
                 except Exception:
                     pass
 

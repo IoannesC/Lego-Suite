@@ -120,7 +120,7 @@ def _ensure_valid_lsfg_dll_path() -> None:
             conf_path.write_text(updated, encoding="utf-8")
             _log_info(f"[LSFG-VK] Repaired broken dll path in {conf_path} -> {found_dll}")
     except Exception as exc:
-        _log_warning(f"[LSFG-VK] Could not check/repair {conf_path}: {exc}")
+        _log_error(f"[LSFG-VK] Could not check/repair {conf_path}: {exc}")
 
 
 def _load_links() -> Dict[str, dict]:

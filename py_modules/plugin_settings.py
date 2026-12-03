@@ -1,8 +1,11 @@
 import os
 import json
 import logging
+import threading
 from pathlib import Path
 from collections import deque
+
+_SETTINGS_IO_LOCK = threading.RLock()
 
 def _log_error(msg):
     try:
@@ -20,30 +23,43 @@ class SettingsManager:
         self.read()
 
     def read(self):
-        try:
-            if self.filepath.exists():
-                with open(self.filepath, "r", encoding="utf-8") as f:
-                    self.settings = json.load(f)
-        except Exception as e:
-            _log_error(f"Error reading settings file {self.filepath}: {e}")
+        with _SETTINGS_IO_LOCK:
+            try:
+                if self.filepath.exists():
+                    with open(self.filepath, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if isinstance(data, dict):
+                            self.settings = data
+            except Exception as e:
+                _log_error(f"Error reading settings file {self.filepath}: {e}")
 
     def setSetting(self, k, v):
         if k == 'tdpProfiles':
             return
-        self.settings[k] = v
-        self.commit()
+        with _SETTINGS_IO_LOCK:
+            self.read()
+            self.settings[k] = v
+            self.commit()
 
     def commit(self):
-        try:
-            if 'tdpProfiles' in self.settings:
-                del self.settings['tdpProfiles']
-            self.filepath.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.filepath.with_suffix(".tmp")
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=4)
-            os.replace(tmp, self.filepath)
-        except Exception as e:
-            _log_error(f"Error reading settings file {self.filepath}: {e}")
+        with _SETTINGS_IO_LOCK:
+            try:
+                if 'tdpProfiles' in self.settings:
+                    del self.settings['tdpProfiles']
+                self.filepath.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.filepath.with_name(f".{self.filepath.name}.{os.getpid()}.tmp")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(self.settings, f, indent=4)
+                os.replace(tmp, self.filepath)
+                if os.geteuid() == 0:
+                    try:
+                        parent_st = os.stat(self.filepath.parent)
+                        if parent_st.st_uid != 0:
+                            os.chown(self.filepath, parent_st.st_uid, parent_st.st_gid)
+                    except Exception:
+                        pass
+            except Exception as e:
+                _log_error(f"Error writing settings file {self.filepath}: {e}")
 
 def _detect_settings_directory():
     env_dir = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
@@ -73,25 +89,34 @@ tdpac_path = Path(settings_directory) / "tdpac.json"
 tdpegpu_path = Path(settings_directory) / "tdpegpu.json"
 
 def _read_json_file(file_path: Path):
-    try:
-        if file_path.exists():
-            with open(file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    return data
-    except Exception as e:
-        _log_error(f"Error reading JSON file {file_path}: {e}")
-    return {}
+    with _SETTINGS_IO_LOCK:
+        try:
+            if file_path.exists():
+                with open(file_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+        except Exception as e:
+            _log_error(f"Error reading JSON file {file_path}: {e}")
+        return {}
 
 def _write_json_file(file_path: Path, data: dict):
-    try:
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = file_path.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
-        os.replace(tmp, file_path)
-    except Exception as e:
-        _log_error(f"Error writing JSON file {file_path}: {e}")
+    with _SETTINGS_IO_LOCK:
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = file_path.with_name(f".{file_path.name}.{os.getpid()}.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=4)
+            os.replace(tmp, file_path)
+            if os.geteuid() == 0:
+                try:
+                    parent_st = os.stat(file_path.parent)
+                    if parent_st.st_uid != 0:
+                        os.chown(file_path, parent_st.st_uid, parent_st.st_gid)
+                except Exception:
+                    pass
+        except Exception as e:
+            _log_error(f"Error writing JSON file {file_path}: {e}")
 
 def deep_merge(origin, destination):
     for k, v in origin.items():
@@ -252,7 +277,7 @@ def clear_game_profiles():
         if tdp_path.exists():
             tdp_path.unlink()
     except Exception as e:
-        _log_error(f"Error writing JSON file {file_path}: {e}")
+        _log_error(f"Error deleting JSON file {tdp_path}: {e}")
 
     if 'tdpProfiles' in setting_file.settings:
         del setting_file.settings['tdpProfiles']
@@ -264,7 +289,7 @@ def clear_ac_profiles():
         if tdpac_path.exists():
             tdpac_path.unlink()
     except Exception as e:
-        _log_error(f"Error writing JSON file {file_path}: {e}")
+        _log_error(f"Error deleting JSON file {tdpac_path}: {e}")
 
     if 'tdpProfiles' in setting_file.settings:
         del setting_file.settings['tdpProfiles']
@@ -276,7 +301,7 @@ def clear_egpu_profiles():
         if tdpegpu_path.exists():
             tdpegpu_path.unlink()
     except Exception as e:
-        _log_error(f"Error writing JSON file {file_path}: {e}")
+        _log_error(f"Error deleting JSON file {tdpegpu_path}: {e}")
 
     if 'tdpProfiles' in setting_file.settings:
         del setting_file.settings['tdpProfiles']

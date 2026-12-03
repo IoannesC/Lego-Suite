@@ -1,5 +1,6 @@
 import { FC, memo, useState, useEffect } from "react";
 import { DialogButton, Focusable } from "@decky/ui";
+import manifest from "@decky/manifest";
 import TdpRange from "./components/molecules/TdpRange";
 import { TdpSlider } from "./components/molecules/TdpSlider";
 import { TdpModeButtons, TdpMode, TDP_MODE_COLORS } from "./components/molecules/TdpModeButtons";
@@ -114,7 +115,7 @@ const App: FC = memo(({}) => {
           padding: "4px 16px 8px 16px",
         }}
       >
-        <button
+        <DialogButton
           onClick={() => setShowSettings(!showSettings)}
           style={{
             position: "absolute",
@@ -126,17 +127,18 @@ const App: FC = memo(({}) => {
             color: "#ffffff",
             fontSize: "15px",
             width: "30px",
+            minWidth: "30px",
             height: "30px",
+            padding: 0,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             cursor: "pointer",
             zIndex: 10,
           }}
-          title={currentLang === "es" ? "Ajustes de Idioma" : "Language Settings"}
         >
           ⚙
-        </button>
+        </DialogButton>
 
         <img
           src={LEGO_SUITE_LOGO_DATA_URI}
@@ -158,7 +160,7 @@ const App: FC = memo(({}) => {
             fontWeight: 600,
           }}
         >
-          Version 0.412
+          Version {manifest.version}
         </div>
       </div>
 
@@ -362,7 +364,7 @@ const App: FC = memo(({}) => {
           ) : (
             <>
               {}
-              <div
+              <DialogButton
                 onClick={() => setControlsSubmenu("inputplumber")}
                 style={{
                   display: "flex",
@@ -370,6 +372,8 @@ const App: FC = memo(({}) => {
                   justifyContent: "space-between",
                   padding: "10px 14px",
                   marginBottom: "8px",
+                  width: "100%",
+                  textAlign: "left",
                   background: "linear-gradient(135deg, rgba(37, 99, 235, 0.2) 0%, rgba(14, 165, 233, 0.15) 100%)",
                   border: "1px solid rgba(56, 189, 248, 0.3)",
                   borderRadius: "8px",
@@ -406,7 +410,7 @@ const App: FC = memo(({}) => {
                 <div style={{ fontSize: "16px", color: "#38bdf8", fontWeight: 700 }}>
                   ›
                 </div>
-              </div>
+              </DialogButton>
 
               <ErrorBoundary title="Remap Buttons">
                 <RemapButtons />

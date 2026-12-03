@@ -52,10 +52,17 @@ def _get_settings_candidates() -> list:
         candidates.append(os.path.join(env_dir, "settings.json"))
     candidates.extend([
         os.path.expanduser("~/homebrew/settings/LeGO Suite/settings.json"),
-        os.path.expanduser("~/homebrew/settings/LeGO Suite/settings.json"),
         os.path.expanduser("~/.config/lego-suite/settings.json"),
         "/tmp/lego-suite-settings/settings.json"
     ])
+    if os.geteuid() == 0:
+        import glob as _glob
+        for p in sorted(_glob.glob("/home/*/homebrew/settings/LeGO Suite/settings.json")):
+            if p not in candidates:
+                candidates.append(p)
+        for p in sorted(_glob.glob("/home/*/.config/lego-suite/settings.json")):
+            if p not in candidates:
+                candidates.append(p)
     return candidates
 
 def _read_setting(key: str, default=None):
@@ -257,14 +264,33 @@ def load_preset_profiles() -> list:
             decky_plugin.logger.error(f"Failed loading profile {filename}: {e}")
     return profiles
 
+ACTIVE_PROFILE_NAME = "LeGO Suite Active Profile"
+MENU_SWAP_CONFLICTS = {
+    "swap_menu_buttons": {"swap_select_start", "swap_guide_quickaccess"},
+    "swap_select_start": {"swap_menu_buttons"},
+    "swap_guide_quickaccess": {"swap_menu_buttons"},
+}
+
+def sanitize_profile_ids(active_profile_ids: list) -> list:
+    if not isinstance(active_profile_ids, list):
+        return []
+    cleaned = []
+    for pid in active_profile_ids:
+        if not isinstance(pid, str) or not pid:
+            continue
+        conflicts = MENU_SWAP_CONFLICTS.get(pid, set())
+        cleaned = [existing for existing in cleaned if existing not in conflicts and existing != pid]
+        cleaned.append(pid)
+    return cleaned
+
 def get_active_profiles() -> list:
     active = _read_setting("inputPlumberActiveProfiles")
     if isinstance(active, list):
-        return active
+        return sanitize_profile_ids(active)
     return []
 
 def set_active_profiles(active_profile_ids: list) -> bool:
-    profile_list = list(active_profile_ids) if active_profile_ids is not None else []
+    profile_list = sanitize_profile_ids(list(active_profile_ids) if active_profile_ids is not None else [])
     decky_plugin.logger.info(f"Setting active profiles: {profile_list}")
     _write_setting("inputPlumberActiveProfiles", profile_list)
     return apply_active_profiles(profile_list)
@@ -272,6 +298,8 @@ def set_active_profiles(active_profile_ids: list) -> bool:
 def apply_active_profiles(active_profile_ids: list = None) -> bool:
     if active_profile_ids is None:
         active_profile_ids = get_active_profiles()
+    else:
+        active_profile_ids = sanitize_profile_ids(active_profile_ids)
 
     decky_plugin.logger.info(f"Applying active profiles to InputPlumber: {active_profile_ids}")
     paths = get_composite_device_paths()
@@ -280,17 +308,19 @@ def apply_active_profiles(active_profile_ids: list = None) -> bool:
         default_path = DEFAULT_SYSTEM_PROFILE if os.path.isfile(DEFAULT_SYSTEM_PROFILE) else None
         overall_ok = False
         for path in paths:
+            path_ok = False
             if default_path:
                 try:
                     cmd = ["busctl", "call", _BUSCTL_DEST, path, _BUSCTL_IFACE, "LoadProfilePath", "s", default_path]
                     res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=2.0, env=_get_env())
                     if res.returncode == 0:
                         decky_plugin.logger.info(f"Restored default profile on {path}")
+                        path_ok = True
                         overall_ok = True
                 except Exception as e:
                     decky_plugin.logger.error(f"Error restoring default profile on {path}: {e}")
 
-            if not overall_ok:
+            if not path_ok:
                 try:
                     fallback_yaml = yaml.dump({
                         "version": 1,
@@ -301,14 +331,17 @@ def apply_active_profiles(active_profile_ids: list = None) -> bool:
                     cmd = ["busctl", "call", _BUSCTL_DEST, path, _BUSCTL_IFACE, "LoadProfileFromYaml", "s", fallback_yaml]
                     res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=2.0, env=_get_env())
                     if res.returncode == 0:
+                        path_ok = True
                         overall_ok = True
                 except Exception:
                     pass
 
-        if os.path.isfile("/usr/bin/inputplumber") and default_path:
+        if not overall_ok and os.path.isfile("/usr/bin/inputplumber") and default_path:
             for idx in range(len(paths)):
-                subprocess.run(["/usr/bin/inputplumber", "device", str(idx), "profile", "load", default_path],
-                               capture_output=True, check=False, env=_get_env())
+                res = subprocess.run(["/usr/bin/inputplumber", "device", str(idx), "profile", "load", default_path],
+                                     capture_output=True, check=False, env=_get_env())
+                if res.returncode == 0:
+                    overall_ok = True
 
         return overall_ok
 
@@ -336,7 +369,7 @@ def apply_active_profiles(active_profile_ids: list = None) -> bool:
     combined = {
         "version": 1,
         "kind": "DeviceProfile",
-        "name": "LeGO Suite Active Profile",
+        "name": ACTIVE_PROFILE_NAME,
         "mapping": all_mappings,
     }
     yaml_str = yaml.dump(combined, default_flow_style=False, sort_keys=False)
@@ -349,33 +382,123 @@ def apply_active_profiles(active_profile_ids: list = None) -> bool:
 
     overall_ok = False
     for path in paths:
+        path_ok = False
         try:
             cmd = ["busctl", "call", _BUSCTL_DEST, path, _BUSCTL_IFACE, "LoadProfilePath", "s", ACTIVE_PROFILE_TMP]
             res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=2.0, env=_get_env())
             if res.returncode == 0:
                 decky_plugin.logger.info(f"Loaded profile via LoadProfilePath on {path}")
+                path_ok = True
                 overall_ok = True
                 continue
         except Exception:
             pass
 
-        try:
-            cmd = ["busctl", "call", _BUSCTL_DEST, path, _BUSCTL_IFACE, "LoadProfileFromYaml", "s", yaml_str]
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=2.0, env=_get_env())
-            if res.returncode == 0:
-                decky_plugin.logger.info(f"Loaded profile via LoadProfileFromYaml on {path}")
-                overall_ok = True
-            else:
-                decky_plugin.logger.error(f"LoadProfileFromYaml failed on {path}: {res.stderr}")
-        except Exception as e:
-            decky_plugin.logger.error(f"Error calling LoadProfileFromYaml on {path}: {e}")
+        if not path_ok:
+            try:
+                cmd = ["busctl", "call", _BUSCTL_DEST, path, _BUSCTL_IFACE, "LoadProfileFromYaml", "s", yaml_str]
+                res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=2.0, env=_get_env())
+                if res.returncode == 0:
+                    decky_plugin.logger.info(f"Loaded profile via LoadProfileFromYaml on {path}")
+                    path_ok = True
+                    overall_ok = True
+                else:
+                    decky_plugin.logger.error(f"LoadProfileFromYaml failed on {path}: {res.stderr}")
+            except Exception as e:
+                decky_plugin.logger.error(f"Error calling LoadProfileFromYaml on {path}: {e}")
 
-    if os.path.isfile("/usr/bin/inputplumber") and os.path.isfile(ACTIVE_PROFILE_TMP):
+    if not overall_ok and os.path.isfile("/usr/bin/inputplumber") and os.path.isfile(ACTIVE_PROFILE_TMP):
         for idx in range(len(paths)):
-            subprocess.run(["/usr/bin/inputplumber", "device", str(idx), "profile", "load", ACTIVE_PROFILE_TMP],
-                           capture_output=True, check=False, env=_get_env())
+            res = subprocess.run(["/usr/bin/inputplumber", "device", str(idx), "profile", "load", ACTIVE_PROFILE_TMP],
+                                 capture_output=True, check=False, env=_get_env())
+            if res.returncode == 0:
+                overall_ok = True
 
     return overall_ok
+
+def _parse_dbus_string(output: str) -> str:
+    txt = (output or "").strip()
+    if txt.startswith('s "') and txt.endswith('"'):
+        return txt[3:-1]
+    return ""
+
+def get_live_profile_name(path: str = None) -> str:
+    target_path = path or _BUSCTL_PATH_DEFAULT
+    try:
+        res = subprocess.run(
+            ["busctl", "get-property", _BUSCTL_DEST, target_path, _BUSCTL_IFACE, "ProfileName"],
+            capture_output=True, text=True, check=False, timeout=1.5, env=_get_env()
+        )
+        if res.returncode == 0:
+            return _parse_dbus_string(res.stdout)
+    except Exception:
+        pass
+    return ""
+
+def get_live_gamepad_type(path: str = None) -> str:
+    target_path = path or _BUSCTL_PATH_DEFAULT
+    try:
+        res = subprocess.run(
+            ["busctl", "get-property", _BUSCTL_DEST, target_path, _BUSCTL_IFACE, "TargetDevices"],
+            capture_output=True, text=True, check=False, timeout=1.5, env=_get_env()
+        )
+        if res.returncode != 0:
+            return ""
+        matches = re.findall(r'"(/org/shadowblip/InputPlumber/devices/target/gamepad\d+)"', res.stdout)
+        for gp_path in matches:
+            res_gp = subprocess.run(
+                ["busctl", "get-property", _BUSCTL_DEST, gp_path, "org.shadowblip.Input.Target", "DeviceType"],
+                capture_output=True, text=True, check=False, timeout=1.5, env=_get_env()
+            )
+            if res_gp.returncode == 0:
+                dtype = _parse_dbus_string(res_gp.stdout)
+                if dtype:
+                    return dtype
+    except Exception:
+        pass
+    return ""
+
+def ensure_saved_state_applied() -> bool:
+    """
+    Checks whether InputPlumber's live CompositeDevice state matches the user's
+    saved controller mode and active profiles, and re-applies them if InputPlumber
+    or steamos-manager recreated/reset the CompositeDevice (e.g. after boot USB
+    re-enumeration, controller wake/re-attach, or system suspend/resume).
+    """
+    saved_mode = _read_setting("inputPlumberMode")
+    saved_profiles = get_active_profiles()
+
+    has_custom_mode = bool(saved_mode and saved_mode != "default")
+    has_custom_profiles = bool(saved_profiles)
+    if not has_custom_mode and not has_custom_profiles:
+        return False
+
+    paths = get_composite_device_paths()
+    reapplied = False
+
+    for path in paths:
+        live_prof = get_live_profile_name(path)
+        if not live_prof:
+            # CompositeDevice is not currently active on D-Bus (e.g. controllers asleep)
+            continue
+
+        if has_custom_mode:
+            live_gp = get_live_gamepad_type(path)
+            if live_gp and live_gp != saved_mode:
+                decky_plugin.logger.info(
+                    f"InputPlumber target reset detected on {path} (live={live_gp}, saved={saved_mode}); restoring mode and profiles"
+                )
+                set_controller_mode(saved_mode)
+                return True
+
+        if has_custom_profiles and live_prof != ACTIVE_PROFILE_NAME:
+            decky_plugin.logger.info(
+                f"InputPlumber profile reset detected on {path} (live={live_prof!r}); re-applying saved profiles {saved_profiles}"
+            )
+            if apply_active_profiles(saved_profiles):
+                reapplied = True
+
+    return reapplied
 
 def get_inputplumber_info() -> dict:
     return {

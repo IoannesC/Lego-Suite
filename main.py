@@ -211,7 +211,7 @@ class Plugin:
       settings['optiscalerEnabled'] = settings.get('optiscalerEnabled', True)
       settings['systemLanguage'] = i18n.get_current_language()
       settings['language'] = i18n.get_current_language()
-      settings['pluginVersionNum'] = '0.412'
+      settings['pluginVersionNum'] = '0.430'
 
       try:
         egpu_st = egpu_utils.get_egpu_status()
@@ -243,10 +243,10 @@ class Plugin:
   async def persist_tdp(self, tdp, gameId):
     if not isinstance(tdp, (int, float)) or isinstance(tdp, bool) or not (1 <= tdp <= 150):
       raise ValueError(f"Invalid TDP value: {tdp!r}")
-    plugin_utils.persist_tdp(tdp, gameId)
+    await asyncio.to_thread(plugin_utils.persist_tdp, tdp, gameId)
 
   async def persist_gpu(self, minGpuFrequency, maxGpuFrequency, gameId):
-    plugin_utils.persist_gpu(minGpuFrequency, maxGpuFrequency, gameId)
+    await asyncio.to_thread(plugin_utils.persist_gpu, minGpuFrequency, maxGpuFrequency, gameId)
 
   async def set_power_governor(self, powerGovernorInfo, gameId):
     scaling_driver = powerGovernorInfo.get('scalingDriver')
@@ -310,8 +310,17 @@ class Plugin:
     decky_plugin.logger.info(f'main#on_resume started')
     if device_utils.is_legion_go():
       lenovo.invalidate_platform_profile_cache()
-      lenovo.wait_for_wmi_ready(timeout_seconds=10)
+      await asyncio.to_thread(lenovo.wait_for_wmi_ready, 10)
+    asyncio.create_task(self._restore_inputplumber_after_resume())
     decky_plugin.logger.info(f'main#on_resume complete')
+
+  async def _restore_inputplumber_after_resume(self):
+    try:
+      for delay in (1.5, 2.5, 4.0):
+        await asyncio.sleep(delay)
+        await asyncio.to_thread(inputplumber_utils.ensure_saved_state_applied)
+    except Exception as e:
+      decky_plugin.logger.error(f"Error restoring InputPlumber after resume: {e}")
 
   async def persist_cpu_boost(self, cpuBoost, gameId):
     tdp_profiles = {
@@ -341,8 +350,10 @@ class Plugin:
       tdp_profile = get_tdp_profile(currentGameId) or tdp_profile
 
     try:
-      with plugin_timeout.time_limit(3):
-        plugin_utils.set_values_for_tdp_profile(tdp_profile)
+      def _apply():
+        with plugin_timeout.time_limit(3):
+          plugin_utils.set_values_for_tdp_profile(tdp_profile)
+      await asyncio.to_thread(_apply)
     except Exception as e:
       decky_plugin.logger.error(f'main#poll_tdp file timeout {e}')
       return False
@@ -357,8 +368,10 @@ class Plugin:
       tdp_profile = get_active_tdp_profile(currentGameId)
 
       try:
-        with plugin_timeout.time_limit(3):
-          plugin_utils.set_values_for_tdp_profile(tdp_profile)
+        def _apply():
+          with plugin_timeout.time_limit(3):
+            plugin_utils.set_values_for_tdp_profile(tdp_profile)
+        await asyncio.to_thread(_apply)
       except Exception as e:
         decky_plugin.logger.error(f'main#save_tdp file timeout {e}')
 
@@ -562,6 +575,7 @@ class Plugin:
         pass
 
       if fan_rpm is None:
+        rpm_estimated = True
         try:
           cur_mode = str(remapper_settings.get_settings().get('tdpMode', 'custom')).lower()
           all_fan = remapper_settings.get_settings().get('fan', {}).get('default', {})
@@ -577,11 +591,13 @@ class Plugin:
             fan_rpm = 2800
         except Exception:
           fan_rpm = 2800
+      else:
+        rpm_estimated = False
 
-      return {"cpu": cpu_temp, "gpu": gpu_temp, "rpm": fan_rpm, "isEgpu": egpu_conn, "egpuName": egpu_name}
+      return {"cpu": cpu_temp, "gpu": gpu_temp, "rpm": fan_rpm, "rpmEstimated": rpm_estimated, "isEgpu": egpu_conn, "egpuName": egpu_name}
     except Exception as e:
       decky_plugin.logger.error(f"get_temperatures error: {e}")
-      return {"cpu": None, "gpu": None, "rpm": None, "isEgpu": False, "egpuName": ""}
+      return {"cpu": None, "gpu": None, "rpm": None, "rpmEstimated": False, "isEgpu": False, "egpuName": ""}
 
   async def get_system_resources(self):
     cpu_pct = None
@@ -659,7 +675,7 @@ class Plugin:
         del active_fan_profile['fullFanSpeedEnabled']
       if 'thermalSafetyEnabled' in active_fan_profile:
         del active_fan_profile['thermalSafetyEnabled']
-      active_fan_curve = list(active_fan_profile.values())
+      active_fan_curve = [int(active_fan_profile.get(str(t), 50)) for t in range(10, 101, 10)]
 
       if not thermal_safety_enabled:
         self._thermal_safety_active = False
@@ -696,19 +712,21 @@ class Plugin:
       except Exception:
         pass
 
-      res = legion_space.set_tdp_mode(mode)
+      res = await asyncio.to_thread(legion_space.set_tdp_mode, mode)
       try:
         from devices import lenovo
         pp_map = {"quiet": "low-power", "balanced": "balanced", "performance": "performance", "custom": "custom"}
         if mode in pp_map:
-          lenovo.set_platform_profile(pp_map[mode])
+          await asyncio.to_thread(lenovo.set_platform_profile, pp_map[mode])
       except Exception:
         pass
       if mode == "custom":
         try:
           tdp_profile = get_active_tdp_profile(gameId)
-          with plugin_timeout.time_limit(3):
-            plugin_utils.set_values_for_tdp_profile(tdp_profile)
+          def _apply():
+            with plugin_timeout.time_limit(3):
+              plugin_utils.set_values_for_tdp_profile(tdp_profile)
+          await asyncio.to_thread(_apply)
         except Exception:
           pass
       return res
@@ -973,8 +991,8 @@ class Plugin:
     self._charge_limit_task = asyncio.create_task(
       self._charge_limit_watcher_loop()
     )
-    self._restore_inputplumber_task = asyncio.create_task(
-      self._restore_inputplumber_on_start()
+    self._inputplumber_watcher_task = asyncio.create_task(
+      self._inputplumber_watcher_loop()
     )
     try:
       import secrets
@@ -988,6 +1006,13 @@ class Plugin:
           fd = os.open(t_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
           with os.fdopen(fd, "w") as f:
             f.write(self._rpc_token)
+          if os.geteuid() == 0:
+            try:
+              parent_st = os.stat(os.path.dirname(t_path))
+              if parent_st.st_uid != 0:
+                os.chown(t_path, parent_st.st_uid, parent_st.st_gid)
+            except Exception:
+              pass
         except Exception:
           pass
       self._rpc_server = await asyncio.start_server(
@@ -997,37 +1022,25 @@ class Plugin:
     except Exception as e:
       decky_plugin.logger.error(f"Could not start Desktop RPC server: {e}")
 
-  async def _restore_inputplumber_on_start(self):
-    """Restore saved InputPlumber controller mode and profiles on plugin startup."""
-    try:
-      settings = get_saved_settings()
-      saved_mode = settings.get("inputPlumberMode")
-      saved_profiles = settings.get("inputPlumberActiveProfiles")
-
-      has_custom_mode = bool(saved_mode and saved_mode != "default")
-      has_custom_profiles = bool(saved_profiles)
-      if not has_custom_mode and not has_custom_profiles:
-        return
-
-      for attempt in range(10):
-        if inputplumber_utils.is_service_active():
-          if has_custom_mode:
-            ok = await asyncio.to_thread(inputplumber_utils.set_controller_mode, saved_mode)
-            if ok:
-              decky_plugin.logger.info(f"Restored InputPlumber mode on start: {saved_mode}")
-              return
-          elif has_custom_profiles:
-            ok = await asyncio.to_thread(inputplumber_utils.apply_active_profiles)
-            if ok:
-              decky_plugin.logger.info(f"Restored InputPlumber profiles on start: {saved_profiles}")
-              return
-        await asyncio.sleep(2)
-
-      decky_plugin.logger.warning("Timed out waiting for InputPlumber to restore saved settings on start")
-    except asyncio.CancelledError:
-      pass
-    except Exception as e:
-      decky_plugin.logger.error(f"Error restoring InputPlumber on start: {e}")
+  async def _inputplumber_watcher_loop(self):
+    """
+    Continuously monitors InputPlumber so saved controller mode and button swap
+    profiles survive CompositeDevice recreations (boot USB re-enumeration,
+    steamos-manager target resets, controller sleep/detach/re-attach, suspend/resume).
+    """
+    boot_checks_remaining = 12
+    while True:
+      try:
+        sleep_secs = 2.0 if boot_checks_remaining > 0 else 4.0
+        if boot_checks_remaining > 0:
+          boot_checks_remaining -= 1
+        await asyncio.sleep(sleep_secs)
+        await asyncio.to_thread(inputplumber_utils.ensure_saved_state_applied)
+      except asyncio.CancelledError:
+        break
+      except Exception as e:
+        decky_plugin.logger.error(f"InputPlumber watcher error: {e}")
+        await asyncio.sleep(5.0)
 
   async def _unload(self):
     decky_plugin.logger.info("LeGO Suite Unloading")
@@ -1050,8 +1063,8 @@ class Plugin:
       self._backlight_task.cancel()
     if hasattr(self, '_charge_limit_task'):
       self._charge_limit_task.cancel()
-    if hasattr(self, '_restore_inputplumber_task'):
-      self._restore_inputplumber_task.cancel()
+    if hasattr(self, '_inputplumber_watcher_task'):
+      self._inputplumber_watcher_task.cancel()
 
   async def _uninstall(self):
     decky_plugin.logger.info("LeGO Suite Uninstalling")

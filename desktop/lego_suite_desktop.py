@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LeGO Suite Desktop (v0.412)
+LeGO Suite Desktop (v0.430)
 Aplicación de Modo Escritorio con icono en la bandeja del sistema (System Tray)
 sincronizada en tiempo real con el plugin LeGO Suite de Decky Loader.
 """
 
 import os
 import sys
-
-if "QT_QPA_PLATFORM" not in os.environ and "WAYLAND_DISPLAY" in os.environ:
-    os.environ["QT_QPA_PLATFORM"] = "xcb"
 
 import colorsys
 import glob
@@ -303,7 +300,21 @@ class LeGOSuiteMainWindow(QMainWindow):
                     new_rot = "right" if y > 0 else "left"
                 if new_rot and getattr(self, "_last_applied_rotation", None) != new_rot:
                     self._last_applied_rotation = new_rot
-                    subprocess.run(["kscreen-doctor", f"output.1.rotation.{new_rot}"],
+                    out_name = getattr(self, "_kscreen_output_name", None)
+                    if not out_name:
+                        try:
+                            res_o = subprocess.run(["kscreen-doctor", "-o"], capture_output=True, text=True, check=False, timeout=1.5)
+                            for line in (res_o.stdout or "").splitlines():
+                                if "Output:" in line and ("eDP" in line or "DSI" in line):
+                                    parts = line.split()
+                                    if len(parts) >= 3:
+                                        out_name = parts[2]
+                                        break
+                        except Exception:
+                            pass
+                        out_name = out_name or "1"
+                        self._kscreen_output_name = out_name
+                    subprocess.run(["kscreen-doctor", f"output.{out_name}.rotation.{new_rot}"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             except Exception:
                 pass
@@ -1298,14 +1309,15 @@ class LeGOSuiteMainWindow(QMainWindow):
         self.btn_reset_ctrl.setText("⏳  " + tr("lbl_ip_status_active", self.ui_language))
         QApplication.processEvents()
         try:
-            self.backend.call("reset_controllers")
+            res = self.backend.call("reset_controllers")
         except Exception:
-            pass
-        try:
-            import controllers
-            controllers.reset_controllers()
-        except Exception:
-            pass
+            res = None
+        if res is None:
+            try:
+                import controllers
+                controllers.reset_controllers()
+            except Exception:
+                pass
 
         self._refresh_inputplumber_status()
         if hasattr(self, "stick_preview"):
@@ -1409,6 +1421,19 @@ class LeGOSuiteMainWindow(QMainWindow):
             print(f"[LeGO Suite Desktop] _refresh_inputplumber_status error: {e}")
 
     def _on_ip_profiles_changed(self):
+        sender = self.sender()
+        if sender == self.chk_ip_swap_menu and self.chk_ip_swap_menu.isChecked():
+            self.chk_ip_swap_select_start.blockSignals(True)
+            self.chk_ip_swap_guide_qa.blockSignals(True)
+            self.chk_ip_swap_select_start.setChecked(False)
+            self.chk_ip_swap_guide_qa.setChecked(False)
+            self.chk_ip_swap_select_start.blockSignals(False)
+            self.chk_ip_swap_guide_qa.blockSignals(False)
+        elif sender in (self.chk_ip_swap_select_start, self.chk_ip_swap_guide_qa) and sender.isChecked():
+            self.chk_ip_swap_menu.blockSignals(True)
+            self.chk_ip_swap_menu.setChecked(False)
+            self.chk_ip_swap_menu.blockSignals(False)
+
         active = []
         if self.chk_ip_swap_menu.isChecked():
             active.append("swap_menu_buttons")
@@ -1422,15 +1447,17 @@ class LeGOSuiteMainWindow(QMainWindow):
         self._mark_saved()
 
         def _apply():
+            res = None
             try:
-                self.backend.call("set_inputplumber_profiles", active)
+                res = self.backend.call("set_inputplumber_profiles", active)
             except Exception:
-                pass
-            try:
-                import inputplumber_utils
-                inputplumber_utils.set_active_profiles(active)
-            except Exception:
-                pass
+                res = None
+            if res is None:
+                try:
+                    import inputplumber_utils
+                    inputplumber_utils.set_active_profiles(active)
+                except Exception:
+                    pass
 
         threading.Thread(target=_apply, daemon=True).start()
 
@@ -1442,15 +1469,17 @@ class LeGOSuiteMainWindow(QMainWindow):
         self._mark_saved()
 
         def _apply():
+            res = None
             try:
-                self.backend.call("set_inputplumber_mode", mode)
+                res = self.backend.call("set_inputplumber_mode", mode)
             except Exception:
-                pass
-            try:
-                import inputplumber_utils
-                inputplumber_utils.set_controller_mode(mode)
-            except Exception:
-                pass
+                res = None
+            if res is None:
+                try:
+                    import inputplumber_utils
+                    inputplumber_utils.set_controller_mode(mode)
+                except Exception:
+                    pass
 
         threading.Thread(target=_apply, daemon=True).start()
 
@@ -1551,18 +1580,22 @@ class LeGOSuiteMainWindow(QMainWindow):
                 "optiscalerEnabled": bool(optiscaler_enabled),
             },
         )
-        try:
-            current = {}
-            if SETTINGS_FILE.exists():
-                current = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-                if not isinstance(current, dict):
-                    current = {}
-            current["language"] = lang
-            current["desktopTheme"] = theme_payload
-            current["optiscalerEnabled"] = bool(optiscaler_enabled)
-            SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        if not self.backend.rpc_available:
+            try:
+                current = {}
+                if SETTINGS_FILE.exists():
+                    current = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                    if not isinstance(current, dict):
+                        current = {}
+                current["language"] = lang
+                current["desktopTheme"] = theme_payload
+                current["optiscalerEnabled"] = bool(optiscaler_enabled)
+                SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                tmp = SETTINGS_FILE.with_name(f".{SETTINGS_FILE.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
+                os.replace(tmp, SETTINGS_FILE)
+            except Exception:
+                pass
         self._update_ui_texts()
         self._mark_saved()
 
@@ -1951,7 +1984,7 @@ class LeGOSuiteMainWindow(QMainWindow):
                 f"Type=Application\n"
                 f"Name=LeGO Suite Desktop\n"
                 f"Comment=LeGO Suite Tray Companion\n"
-                f"Exec=env QT_QPA_PLATFORM=xcb /usr/bin/python3 \"{ Path(__file__).resolve() }\" --tray\n"
+                f"Exec=/usr/bin/python3 \"{ Path(__file__).resolve() }\" --tray\n"
                 f"Icon={LOGO_ICON_PATH}\n"
                 f"Terminal=false\n"
                 f"Categories=Utility;HardwareSettings;\n",
@@ -2262,18 +2295,14 @@ class LeGOSuiteMainWindow(QMainWindow):
             if (ip_mode and ip_mode != "default") or active_p:
                 def _restore_ip_standalone():
                     try:
-                        self.backend.call("get_settings")
-                        return
+                        if self.backend.probe_rpc(timeout=0.4):
+                            return
                     except Exception:
                         pass
                     try:
                         import inputplumber_utils
-                        if not inputplumber_utils.is_service_active():
-                            return
-                        if ip_mode and ip_mode != "default":
-                            inputplumber_utils.set_controller_mode(ip_mode)
-                        elif active_p:
-                            inputplumber_utils.apply_active_profiles()
+                        if inputplumber_utils.is_service_active():
+                            inputplumber_utils.ensure_saved_state_applied()
                     except Exception:
                         pass
                 threading.Thread(target=_restore_ip_standalone, daemon=True).start()
@@ -2385,7 +2414,9 @@ class LeGOSuiteMainWindow(QMainWindow):
         self._mark_saved()
 
     def _write_tdp_file_direct(self, watts: int):
-        """Escribe directamente en tdp.json bajo 'default' para persistencia inmediata."""
+        """Escribe directamente en tdp.json bajo 'default' solo si no hay RPC activo."""
+        if self.backend.rpc_available:
+            return
         try:
             tdp_data = {}
             if TDP_FILE.exists():
@@ -2397,7 +2428,10 @@ class LeGOSuiteMainWindow(QMainWindow):
                 tdp_data = {}
             default_prof = tdp_data.setdefault("default", {})
             default_prof["tdp"] = watts
-            TDP_FILE.write_text(json.dumps(tdp_data, indent=4), encoding="utf-8")
+            TDP_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = TDP_FILE.with_name(f".{TDP_FILE.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(tdp_data, indent=4), encoding="utf-8")
+            os.replace(tmp, TDP_FILE)
         except Exception as e:
             print(f"[LeGO Suite Desktop] Error writing tdp.json directly: {e}")
 

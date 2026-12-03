@@ -6,9 +6,12 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET_DIR="$HOME/.local/share/lego-suite-desktop"
 
 echo "Instalando LeGO Suite Desktop en $TARGET_DIR..."
-rm -rf "$TARGET_DIR"
+if [ -d "$TARGET_DIR" ]; then
+  rm -rf "$TARGET_DIR" 2>/dev/null || mv "$TARGET_DIR" "${TARGET_DIR}.old.$$"
+fi
 mkdir -p "$TARGET_DIR"
-cp -r "$PROJECT_ROOT/desktop" "$PROJECT_ROOT/py_modules" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/assets" "$PROJECT_ROOT/main.py" "$PROJECT_ROOT/plugin.json" "$TARGET_DIR/"
+rsync -a --exclude='__pycache__' "$PROJECT_ROOT/desktop" "$PROJECT_ROOT/py_modules" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/assets" "$PROJECT_ROOT/main.py" "$PROJECT_ROOT/plugin.json" "$TARGET_DIR/" 2>/dev/null || \
+  cp -r "$PROJECT_ROOT/desktop" "$PROJECT_ROOT/py_modules" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/assets" "$PROJECT_ROOT/main.py" "$PROJECT_ROOT/plugin.json" "$TARGET_DIR/"
 chmod +x "$TARGET_DIR/desktop/lego_suite_desktop.py"
 chmod +x "$TARGET_DIR/bin/ryzenadj" 2>/dev/null || true
 
@@ -18,7 +21,7 @@ cat > "$HOME/.local/share/applications/lego-suite-desktop.desktop" <<EOF
 Type=Application
 Name=LeGO Suite
 Comment=Control de TDP, Ventilación, Batería y Mandos para Legion Go
-Exec=env QT_QPA_PLATFORM=xcb /usr/bin/python3 "$TARGET_DIR/desktop/lego_suite_desktop.py"
+Exec=/usr/bin/python3 "$TARGET_DIR/desktop/lego_suite_desktop.py"
 Icon=$TARGET_DIR/assets/logo.jpg
 Terminal=false
 Categories=Utility;HardwareSettings;
@@ -32,7 +35,7 @@ cat > "$HOME/.config/autostart/lego-suite-desktop.desktop" <<EOF
 Type=Application
 Name=LeGO Suite Tray
 Comment=LeGO Suite en bandeja del sistema
-Exec=env QT_QPA_PLATFORM=xcb /usr/bin/python3 "$TARGET_DIR/desktop/lego_suite_desktop.py" --tray
+Exec=/usr/bin/python3 "$TARGET_DIR/desktop/lego_suite_desktop.py" --tray
 Icon=$TARGET_DIR/assets/logo.jpg
 Terminal=false
 Categories=Utility;HardwareSettings;
