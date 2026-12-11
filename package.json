@@ -18,6 +18,10 @@
   ],
   "author": "LeGO Suite",
   "license": "BSD-3-Clause",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IoannesC/Lego-Suite.git"
+  },
   "devDependencies": {
     "@decky/rollup": "^1.0.1",
     "@rollup/plugin-commonjs": "^26.0.1",
