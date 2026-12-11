@@ -176,6 +176,7 @@ This project is based on and inspired by the outstanding work of the Decky Loade
 
 Many thanks to all the authors, maintainers, and contributors of these open-source projects.
 
+[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H7Y22C7W3Y)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/ioannesc)
 
 <details>
