@@ -44,6 +44,13 @@ Unifideck for managing games from non-Steam stores in Gamescope (the OptiScaler 
 
 [![Review and tutorial -Spanish-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
 
+<details>
+<summary><b>Notes on v0.451:</b></summary>
+<img width="400" height="600" alt="Captura de pantalla_20261220_080503" src="https://github.com/user-attachments/assets/9b36f84e-e194-44d6-8f37-e8b9c422c267" />
+<img width="500" height="600" alt="Captura de pantalla_20261220_080413" src="https://github.com/user-attachments/assets/5297bc7b-a26b-44e6-a1d9-52521f3ae23f" />
+Interactive fan curve graph and stick animation improved among other changes detailed in the release.
+</details>
+
 
 <details>
 <summary><b>Notes on v0.412:</b></summary>
@@ -224,6 +231,14 @@ Allwaysegpu para utilizar la eGPU en Gamescope sin latencia de regreso al utiliz
 Unifideck para la gestión de juegos de tiendas ajenas a Steam en el Gamescope (El módulo Optiscaler Injector detecta estos contenidos e inyecta optiscaler en estos).
 
 [![Review y tutorial -Español-](https://youtube.com)](https://www.youtube.com/watch?v=tS8YEXbgwSo)
+
+<details>
+<summary><b>Notas para la v0.451:</b></summary>
+<img width="400" height="600" alt="Captura de pantalla_20261220_080503" src="https://github.com/user-attachments/assets/9b36f84e-e194-44d6-8f37-e8b9c422c267" />
+<img width="500" height="600" alt="Captura de pantalla_20261220_080413" src="https://github.com/user-attachments/assets/5297bc7b-a26b-44e6-a1d9-52521f3ae23f" />
+Gráfico de curva de ventilación interactivo y mejorada la animación del stick entre otros cambios detallados en el lanzamiento. 
+</details>
+
 
 <details>
 <summary><b>Notas sobre la v0.412:</b></summary>
