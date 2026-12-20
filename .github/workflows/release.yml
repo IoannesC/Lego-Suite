@@ -55,13 +55,23 @@ jobs:
       - name: Build plugin
         run: |
           $(pwd)/cli/decky plugin build $(pwd)
-          unzip "out/LeGO Suite.zip" -d "out/LeGO Suite"
+
+      - name: Repackage plugin zip
+        run: |
+          VER="${TAG#v}"
+          mkdir -p out/pkg
+          unzip -q "out/LeGO Suite.zip" -d out/pkg
+          mv "out/pkg/LeGO Suite"/* out/pkg/
+          rmdir "out/pkg/LeGO Suite"
+          cp install.sh requirements.txt uninstall_plugin.sh THIRD_PARTY_LICENSES.md out/pkg/
+          cp -r assets defaults out/pkg/
+          cd out/pkg && zip -qr "../LeGO-Suite-Plugin-v${VER}.zip" . && cd ../..
 
       - name: Publish Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LeGO-Suite
-          path: out/LeGO Suite.zip
+          path: out/LeGO-Suite-Plugin-*.zip
 
   build_desktop:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -77,6 +87,7 @@ jobs:
           VER="${TAG#v}"
           zip -r "LeGO-Suite-Desktop-v${VER}.zip" \
             desktop py_modules bin assets main.py plugin.json \
+            requirements.txt LICENSE README.md \
             -x "*/__pycache__/*" "*.pyc"
 
       - name: Publish Artifact
@@ -108,9 +119,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${TAG#v}"
-          mv "artifacts/LeGO Suite.zip" "artifacts/LeGO-Suite-Plugin-v${VER}.zip"
-          gh release create "$TAG" \
-            --title "$TAG" \
-            --notes-file RELEASE_NOTES.md \
-            "artifacts/LeGO-Suite-Plugin-v${VER}.zip" \
-            artifacts/LeGO-Suite-Desktop-*.zip
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber \
+              "artifacts/LeGO-Suite-Plugin-v${VER}.zip" \
+              artifacts/LeGO-Suite-Desktop-*.zip
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file RELEASE_NOTES.md \
+              "artifacts/LeGO-Suite-Plugin-v${VER}.zip" \
+              artifacts/LeGO-Suite-Desktop-*.zip
+          fi
