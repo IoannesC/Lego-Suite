@@ -103,11 +103,7 @@ sudo systemctl restart plugin_loader
    
 TDP Control: Global and per-game TDP adjustment (Lenovo WMI and `ryzenadj`).
 
-### 2. Upscaling and Framegeneration on Games.
-
-Support for OptiScaler 0.95 and the new FSR 4.1.2 version, along with integration for Decky LSFG and Lossless Scaling, making LeGO Suite the all-in-one app for upscaling on Linux (and pretty much everything else) -v0.412-.
-
-<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
+### Removed: OptiScaler Injector (it has been merged into the VKFGR project at https://github.com/IoannesC/VKFGR).
 
 
 GPU Control: Battery, Balance, Frequency Range, Fixed Frequency modes, and external eGPU detection/integration.
@@ -296,11 +292,7 @@ Implementada en v0.198
 
 Al conectar una eGPU, el Plugin detecta en tiempo real la conexión, y si activas la opción, te permite crear perfiles de TDP exclusivos con la eGPU conectada. 
 
-### 2. Reescalado y generación de Frames en juegos.
-   
-Soporte para Optiscaler 0.95 y nuevas version de FSR 4.1.2, y la vinculación con Decky LSFG y Lossless Scalling, haciendo a Lego Suite la app integral en lo que ha reescalado se refiere en Linux (Y en casi todo) -v.0412-.
-
-<img width="326" height="449" alt="Captura de pantalla_20261129_035944" src="https://github.com/user-attachments/assets/92a8e053-dd66-4add-bfcc-3144ee645404" />
+### Eliminado: OptiScaler Injector (se ha fusionado con el proyecto VKFGR en https://github.com/IoannesC/VKFGR).
 
 Perfiles específicos de TDP por juego, por juegos con carga al alimentador de corriente y con eGPU conectada (Excluyentes entre sí). 
 
