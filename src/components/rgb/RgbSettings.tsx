@@ -83,78 +83,71 @@ export const RgbSettings: FC<{ controller: ControllerType }> = ({
   const durationSec = (
     Math.max(0.6, 4.4 - ((speed ?? 50) / 100) * 3.6) * 3.5
   ).toFixed(2);
-  const activeColor = `hsl(${hue ?? 0}, 100%, 55%)`;
-  const glowBlur = Math.round(3 + normBrightness * 6);
-  const glowSpread = Math.round(1 + normBrightness * 2);
 
-  const getInnerHaloStyle = (): CSSProperties => {
-    const base: CSSProperties = {
-      position: "absolute",
-      width: "36px",
-      height: "36px",
-      borderRadius: "50%",
-      zIndex: 2,
-      pointerEvents: "none",
-      transition: "opacity 0.15s ease",
-    };
+  const STICK_PX = 49;
+  const STICK_R = STICK_PX / 2;
+  const LED_GLOW_IN = Number((STICK_R * 0.74).toFixed(2));
+  const LED_RING_IN = Number((STICK_R * 0.78).toFixed(2));
+  const LED_RING_OUT = Number((STICK_R * 0.93).toFixed(2));
+  const LED_GLOW_OUT = Number((STICK_R * 1.0).toFixed(2));
+  const LED_RING_SIZE = Number((LED_RING_OUT * 2).toFixed(2));
 
-    if (mode === RgbModes.SPIRAL) {
-      return {
-        ...base,
-        background: CONIC_RAINBOW,
-        boxShadow: `0 0 ${glowBlur}px ${glowSpread}px rgba(255, 255, 255, ${(normBrightness * 0.45).toFixed(2)})`,
-        opacity: normBrightness,
-        animation: `legoRgbSpiral ${durationSec}s linear infinite`,
-      };
-    }
+  const ledHue = mode === RgbModes.DYNAMIC ? 0 : (hue ?? 0);
+  const ledMain = `hsl(${ledHue}, 100%, 55%)`;
+  const ledBright = `hsl(${ledHue}, 100%, 62%)`;
+  const ledGlowAlpha = (a: number) =>
+    mode === RgbModes.SPIRAL
+      ? `rgba(255, 255, 255, ${a})`
+      : `hsla(${ledHue}, 100%, 55%, ${a})`;
+  const ledGlowAlphas = mode === RgbModes.SPIRAL ? [0.35, 0.12] : [0.5, 0.22];
 
-    if (mode === RgbModes.DYNAMIC) {
-      return {
-        ...base,
-        background: "hsl(0, 100%, 55%)",
-        boxShadow: `0 0 ${glowBlur}px ${glowSpread}px hsl(0, 100%, 55%)`,
-        opacity: normBrightness,
-        animation: `legoRgbDynamic ${durationSec}s linear infinite`,
-      };
-    }
-
-    if (mode === RgbModes.PULSE) {
-      return {
-        ...base,
-        background: activeColor,
-        boxShadow: `0 0 ${glowBlur}px ${glowSpread}px ${activeColor}`,
-        animation: `legoRgbPulse ${durationSec}s ease-in-out infinite`,
-      };
-    }
-
-    
-    return {
-      ...base,
-      background: activeColor,
-      boxShadow: `0 0 ${glowBlur}px ${glowSpread}px ${activeColor}`,
-      opacity: normBrightness,
-    };
-  };
+  const ledAnim =
+    mode === RgbModes.SPIRAL
+      ? `legoRgbSpiral ${durationSec}s linear infinite`
+      : mode === RgbModes.DYNAMIC
+      ? `legoRgbDynamic ${durationSec}s linear infinite`
+      : mode === RgbModes.PULSE
+      ? `legoRgbPulse ${durationSec}s ease-in-out infinite`
+      : undefined;
 
   const renderStickPreview = (key: string) => (
     <div
       key={key}
       style={{
         position: "relative",
-        width: "49px",
-        height: "49px",
+        width: "56px",
+        height: "64px",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
+      <div
+        style={{
+          position: "absolute",
+          top: "50%",
+          left: "50%",
+          width: "46px",
+          height: "46px",
+          transform: "translate(-50%, -50%) translateY(10px)",
+          borderRadius: "50%",
+          background:
+            "radial-gradient(circle, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 72%)",
+          zIndex: 0,
+          pointerEvents: "none",
+        }}
+      />
+
       <img
         src={STICK_IMAGE_DATA_URI}
         alt={key}
         style={{
           position: "absolute",
-          width: "49px",
-          height: "49px",
+          top: "50%",
+          left: "50%",
+          width: `${STICK_PX}px`,
+          height: `${STICK_PX}px`,
+          transform: "translate(-50%, -50%)",
           borderRadius: "50%",
           objectFit: "contain",
           zIndex: 1,
@@ -162,33 +155,68 @@ export const RgbSettings: FC<{ controller: ControllerType }> = ({
         }}
       />
 
-      {mode === RgbModes.SPIRAL && (
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 2,
+          pointerEvents: "none",
+          opacity: mode === RgbModes.PULSE ? undefined : normBrightness,
+        }}
+      >
         <div
           style={{
-            position: "absolute",
-            width: "39px",
-            height: "39px",
-            borderRadius: "50%",
-            background: CONIC_RAINBOW,
-            filter: `blur(${Math.round(2 + normBrightness * 3)}px)`,
-            opacity: normBrightness * 0.85,
-            zIndex: 2,
-            pointerEvents: "none",
-            animation: `legoRgbSpiral ${durationSec}s linear infinite`,
+            position: "relative",
+            width: `${STICK_PX}px`,
+            height: `${STICK_PX}px`,
+            animation: ledAnim,
           }}
-        />
-      )}
-
-      <div style={getInnerHaloStyle()} />
+        >
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              borderRadius: "50%",
+              background: `radial-gradient(circle ${LED_GLOW_OUT}px at center, transparent ${LED_GLOW_IN}px, ${ledGlowAlpha(ledGlowAlphas[0])} ${LED_GLOW_IN}px, ${ledGlowAlpha(ledGlowAlphas[1])} ${LED_RING_OUT}px, transparent ${LED_GLOW_OUT}px)`,
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              top: "50%",
+              left: "50%",
+              width: `${LED_RING_SIZE}px`,
+              height: `${LED_RING_SIZE}px`,
+              transform: "translate(-50%, -50%)",
+              borderRadius: "50%",
+              background:
+                mode === RgbModes.SPIRAL
+                  ? CONIC_RAINBOW
+                  : `radial-gradient(circle ${LED_RING_OUT}px at center, ${ledBright} ${LED_RING_IN}px, ${ledMain} ${LED_RING_OUT}px)`,
+              maskImage: `radial-gradient(circle ${LED_RING_OUT}px at center, transparent ${LED_RING_IN}px, #000 ${LED_RING_IN}px, #000 ${LED_RING_OUT}px, transparent ${LED_RING_OUT}px)`,
+            } as CSSProperties}
+          />
+        </div>
+      </div>
 
       <div
         style={{
           position: "absolute",
-          width: "29px",
-          height: "29px",
+          top: "50%",
+          left: "50%",
+          width: "30px",
+          height: "30px",
+          transform: "translate(-50%, -50%)",
           borderRadius: "50%",
-          background:
-            "radial-gradient(circle, rgba(22,22,22,0.94) 0%, rgba(28,28,28,0.9) 76%, rgba(30,30,30,0) 100%)",
+          background: [
+            "radial-gradient(circle at 36% 32%, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.05) 42%, rgba(255,255,255,0) 70%)",
+            "radial-gradient(circle, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0) 78%)",
+            "radial-gradient(circle, #0a0a0e 0%, #18181e 45%, #2c2c34 80%, #40404a 100%)",
+          ].join(", "),
+          boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.10)",
           zIndex: 3,
           pointerEvents: "none",
         }}
@@ -300,12 +328,12 @@ export const RgbSettings: FC<{ controller: ControllerType }> = ({
             {`
             @keyframes legoRgbPulse {
               0%, 100% {
-                opacity: ${Math.max(0.12, normBrightness * 0.18).toFixed(2)};
-                transform: scale(0.92);
+                opacity: ${Math.max(0.10, normBrightness * 0.16).toFixed(2)};
+                transform: scale(0.95);
               }
               50% {
                 opacity: ${normBrightness.toFixed(2)};
-                transform: scale(1.04);
+                transform: scale(1.05);
               }
             }
             @keyframes legoRgbDynamic {

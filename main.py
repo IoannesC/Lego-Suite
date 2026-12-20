@@ -5,7 +5,6 @@ from time import sleep
 import asyncio
 import logging
 
-import optiscaler_injector
 import ac_power
 import egpu_utils
 import decky_plugin
@@ -46,87 +45,8 @@ import controllers
 import controller_settings as remapper_settings
 import inputplumber_utils
 import css_loader_utils
-import lsfg_vk
 
 class Plugin:
-  _optiscaler = optiscaler_injector.OptiscalerInjectorModule()
-
-  def _is_optiscaler_enabled(self) -> bool:
-    try:
-      settings = get_saved_settings()
-      return bool(settings.get('optiscalerEnabled', True))
-    except Exception:
-      return True
-
-  async def get_optiscaler_enabled(self) -> bool:
-    return self._is_optiscaler_enabled()
-
-  async def set_optiscaler_enabled(self, enabled: bool) -> bool:
-    persist_setting('optiscalerEnabled', bool(enabled))
-    if enabled:
-      try:
-        self._optiscaler._start_background_games_scan()
-      except Exception:
-        pass
-    return bool(enabled)
-
-  async def extract_static_optiscaler(self, *args, **kwargs):
-    if not self._is_optiscaler_enabled():
-      return {'status': 'disabled', 'message': 'Optiscaler Injector is disabled'}
-    return await self._optiscaler.extract_static_optiscaler(*args, **kwargs)
-
-  async def run_uninstall_fgmod(self, *args, **kwargs):
-    return await self._optiscaler.run_uninstall_fgmod(*args, **kwargs)
-
-  async def set_default_fsr4_variant(self, *args, **kwargs):
-    return await self._optiscaler.set_default_fsr4_variant(*args, **kwargs)
-
-  async def run_install_fgmod(self, *args, **kwargs):
-    if not self._is_optiscaler_enabled():
-      return {'status': 'disabled', 'message': 'Optiscaler Injector is disabled'}
-    return await self._optiscaler.run_install_fgmod(*args, **kwargs)
-
-  async def check_fgmod_path(self, *args, **kwargs):
-    return await self._optiscaler.check_fgmod_path(*args, **kwargs)
-
-  async def list_installed_games(self, *args, **kwargs):
-    return await self._optiscaler.list_installed_games(*args, **kwargs)
-
-  async def get_path_defaults(self, *args, **kwargs):
-    return await self._optiscaler.get_path_defaults(*args, **kwargs)
-
-  async def log_error(self, *args, **kwargs):
-    return await self._optiscaler.log_error(*args, **kwargs)
-
-  async def manual_patch_directory(self, *args, **kwargs):
-    if not self._is_optiscaler_enabled():
-      return {'status': 'disabled', 'message': 'Optiscaler Injector is disabled'}
-    return await self._optiscaler.manual_patch_directory(*args, **kwargs)
-
-  async def manual_unpatch_directory(self, *args, **kwargs):
-    return await self._optiscaler.manual_unpatch_directory(*args, **kwargs)
-
-  async def get_game_status(self, *args, **kwargs):
-    return await self._optiscaler.get_game_status(*args, **kwargs)
-
-  async def patch_game(self, *args, **kwargs):
-    if not self._is_optiscaler_enabled():
-      return {'status': 'disabled', 'message': 'Optiscaler Injector is disabled'}
-    return await self._optiscaler.patch_game(*args, **kwargs)
-
-  async def unpatch_game(self, *args, **kwargs):
-    return await self._optiscaler.unpatch_game(*args, **kwargs)
-
-  async def get_lsfg_game_status(self, *args, **kwargs):
-    return lsfg_vk.get_lsfg_game_status(*args, **kwargs)
-
-  async def link_game_lsfg(self, *args, **kwargs):
-    return lsfg_vk.link_game_lsfg(*args, **kwargs)
-
-  async def unlink_game_lsfg(self, *args, **kwargs):
-    return lsfg_vk.unlink_game_lsfg(*args, **kwargs)
-
-
   async def log_info(self, info):
     decky_plugin.logger.info(info)
 
@@ -208,10 +128,9 @@ class Plugin:
       except Exception as e:
         decky_plugin.logger.error(f"main#get_settings failed to get info {e}")
 
-      settings['optiscalerEnabled'] = settings.get('optiscalerEnabled', True)
       settings['systemLanguage'] = i18n.get_current_language()
       settings['language'] = i18n.get_current_language()
-      settings['pluginVersionNum'] = '0.430'
+      settings['pluginVersionNum'] = '0.451'
 
       try:
         egpu_st = egpu_utils.get_egpu_status()
@@ -920,6 +839,7 @@ class Plugin:
     "set_setting",
     "set_tdp_mode",
     "set_touchpad",
+    "sync_rgb_settings",
   })
 
   async def _handle_desktop_rpc(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -965,11 +885,6 @@ class Plugin:
 
   async def _main(self):
     decky_plugin.logger.info("LeGO Suite Starting")
-    try:
-      if self._is_optiscaler_enabled():
-        await self._optiscaler._main()
-    except Exception as e:
-      decky_plugin.logger.error(f'Error starting optiscaler module: {e}')
     migrations.check_ryzenadj_coall_support()
 
     try:
@@ -993,6 +908,9 @@ class Plugin:
     )
     self._inputplumber_watcher_task = asyncio.create_task(
       self._inputplumber_watcher_loop()
+    )
+    self._rgb_restore_task = asyncio.create_task(
+      self._rgb_restore_loop()
     )
     try:
       import secrets
@@ -1022,6 +940,28 @@ class Plugin:
     except Exception as e:
       decky_plugin.logger.error(f"Could not start Desktop RPC server: {e}")
 
+  async def _rgb_restore_loop(self):
+    """
+    Re-applies saved controller LED settings on plugin load.
+    Controllers may enumerate late during boot, so retry a few times.
+    """
+    for attempt in range(6):
+      try:
+        await asyncio.sleep(2.0 if attempt == 0 else 8.0)
+        s = get_saved_settings()
+        if not s.get('enableRgbControl', False):
+          return
+        rgb_profiles = s.get('rgb') or {}
+        default_prof = rgb_profiles.get('default') or {}
+        if not any(isinstance(p, dict) and p.get('enabled') for p in default_prof.values()):
+          return
+        await asyncio.to_thread(rgb.sync_rgb_settings, 'default')
+        decky_plugin.logger.info(f"RGB settings restored on start (attempt {attempt + 1})")
+      except asyncio.CancelledError:
+        break
+      except Exception as e:
+        decky_plugin.logger.error(f"RGB restore attempt {attempt + 1} failed: {e}")
+
   async def _inputplumber_watcher_loop(self):
     """
     Continuously monitors InputPlumber so saved controller mode and button swap
@@ -1044,11 +984,6 @@ class Plugin:
 
   async def _unload(self):
     decky_plugin.logger.info("LeGO Suite Unloading")
-    try:
-      if hasattr(self, '_optiscaler'):
-        await self._optiscaler._unload()
-    except Exception as e:
-      decky_plugin.logger.error(f'Error unloading optiscaler module: {e}')
     legion_go2_brightness.stop_backlight_watcher()
     if hasattr(self, '_rpc_server') and self._rpc_server:
       self._rpc_server.close()
@@ -1065,6 +1000,8 @@ class Plugin:
       self._charge_limit_task.cancel()
     if hasattr(self, '_inputplumber_watcher_task'):
       self._inputplumber_watcher_task.cancel()
+    if hasattr(self, '_rgb_restore_task'):
+      self._rgb_restore_task.cancel()
 
   async def _uninstall(self):
     decky_plugin.logger.info("LeGO Suite Uninstalling")

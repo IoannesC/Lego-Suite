@@ -34,7 +34,7 @@ from .constants import (
 from .backend_client import BackendClient
 from .i18n_desktop import TEXTS, get_supported_languages, tr
 from .theme import ThemeSettingsDialog, build_dynamic_stylesheet
-from .widgets import AnimatedFanWidget, DockHandle, DualStickRgbWidget
+from .widgets import AnimatedFanWidget, DockArrowButton, DockHandle, DualStickRgbWidget, FanCurveChart
 from .wayland_wm import is_wayland_platform, kwin_configure_window, set_window_skip_taskbar
 from .workers import ControllerShortcutThread, TelemetryMonitorThread
 
@@ -42,6 +42,7 @@ __all__ = [
     "APP_VERSION",
     "ASSETS_DIR",
     "AnimatedFanWidget",
+    "FanCurveChart",
     "BackendClient",
     "CHARGE_LIMIT_STEPS",
     "ControllerShortcutThread",
@@ -50,6 +51,7 @@ __all__ = [
     "DEFAULT_CONTENT_COLOR",
     "DEFAULT_CONTENT_COLOR_2",
     "DEFAULT_FAN_VALUES",
+    "DockArrowButton",
     "DockHandle",
     "DualStickRgbWidget",
     "FAN_TEMPS",

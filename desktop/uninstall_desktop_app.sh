@@ -3,6 +3,11 @@ set -e
 
 echo "Desinstalando LeGO Suite Desktop..."
 pkill -f "lego_suite_desktop.py" 2>/dev/null || true
+for _ in $(seq 1 20); do
+  pgrep -f "lego_suite_desktop.py" >/dev/null || break
+  sleep 0.1
+done
+pkill -9 -f "lego_suite_desktop.py" 2>/dev/null || true
 rm -rf "$HOME/.local/share/lego-suite-desktop" 2>/dev/null || sudo rm -rf "$HOME/.local/share/lego-suite-desktop"
 rm -f "$HOME/.local/share/applications/lego-suite-desktop.desktop"
 rm -f "$HOME/.config/autostart/lego-suite-desktop.desktop"

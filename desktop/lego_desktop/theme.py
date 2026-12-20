@@ -192,6 +192,38 @@ QFrame#DockHandle:hover {{
     background-color: {ctrl_hover};
     border-color: {accent_border};
 }}
+QFrame#DockHandle[dockSide="right"] {{
+    border: 1.5px solid {border};
+    border-right: none;
+    border-top-left-radius: 14px;
+    border-bottom-left-radius: 14px;
+    border-top-right-radius: 0px;
+    border-bottom-right-radius: 0px;
+}}
+QFrame#DockHandle[dockSide="left"] {{
+    border: 1.5px solid {border};
+    border-left: none;
+    border-top-right-radius: 14px;
+    border-bottom-right-radius: 14px;
+    border-top-left-radius: 0px;
+    border-bottom-left-radius: 0px;
+}}
+QFrame#DockHandle[dockSide="top"] {{
+    border: 1.5px solid {border};
+    border-top: none;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    border-top-left-radius: 0px;
+    border-top-right-radius: 0px;
+}}
+QFrame#DockHandle[dockSide="bottom"] {{
+    border: 1.5px solid {border};
+    border-bottom: none;
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+    border-bottom-left-radius: 0px;
+    border-bottom-right-radius: 0px;
+}}
 QPushButton.ActionBtn {{
     background-color: {ctrl_bg};
     color: #f3f4f6;
@@ -310,7 +342,7 @@ class ThemeSettingsDialog(QDialog):
         on_apply_callback,
         dock_mode: bool = True,
         content_color_2: str = "",
-        optiscaler_enabled: bool = True,
+        dock_position: str = "right",
     ):
         super().__init__(parent)
         self.bg_color = bg_color
@@ -319,7 +351,7 @@ class ThemeSettingsDialog(QDialog):
         self.accent_color = accent_color or DEFAULT_ACCENT_COLOR
         self.current_lang = current_lang or "es"
         self.dock_mode = bool(dock_mode)
-        self.optiscaler_enabled = bool(optiscaler_enabled)
+        self.dock_position = dock_position if dock_position in ("right", "left", "top", "bottom") else "right"
         self.on_apply = on_apply_callback
 
         self.setWindowTitle(tr("settings_title", self.current_lang))
@@ -360,13 +392,22 @@ class ThemeSettingsDialog(QDialog):
         self.lbl_dock_desc.setStyleSheet("color: #9ca3af; font-size: 11px; margin-left: 22px;")
         self.lbl_dock_desc.setWordWrap(True)
         dock_box.addWidget(self.lbl_dock_desc)
-        layout.addLayout(dock_box)
 
-        self.chk_optiscaler_enabled = QCheckBox(tr("chk_optiscaler_enabled", self.current_lang))
-        self.chk_optiscaler_enabled.setChecked(self.optiscaler_enabled)
-        self.chk_optiscaler_enabled.setStyleSheet("color: #e5e7eb; font-weight: 600; font-size: 13px;")
-        self.chk_optiscaler_enabled.toggled.connect(self._on_optiscaler_toggled)
-        layout.addWidget(self.chk_optiscaler_enabled)
+        pos_row = QHBoxLayout()
+        self.lbl_dock_pos = QLabel(tr("lbl_dock_pos", self.current_lang))
+        self.lbl_dock_pos.setStyleSheet("color: #e5e7eb; font-weight: 600; font-size: 13px;")
+        self.cmb_dock_pos = QComboBox()
+        for code in ("right", "left", "top", "bottom"):
+            self.cmb_dock_pos.addItem(tr(f"dock_pos_{code}", self.current_lang), code)
+        idx = self.cmb_dock_pos.findData(self.dock_position)
+        if idx >= 0:
+            self.cmb_dock_pos.setCurrentIndex(idx)
+        self.cmb_dock_pos.currentIndexChanged.connect(self._on_dock_pos_changed)
+        pos_row.addWidget(self.lbl_dock_pos)
+        pos_row.addStretch()
+        pos_row.addWidget(self.cmb_dock_pos)
+        dock_box.addLayout(pos_row)
+        layout.addLayout(dock_box)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -473,24 +514,26 @@ class ThemeSettingsDialog(QDialog):
             self.current_lang,
             self.dock_mode,
             self.content_color_2,
-            self.optiscaler_enabled,
+            self.dock_position,
         )
 
-    def _on_optiscaler_toggled(self, checked: bool):
-        self.optiscaler_enabled = bool(checked)
-        self.on_apply(
-            self.bg_color,
-            self.content_color,
-            self.accent_color,
-            self.current_lang,
-            self.dock_mode,
-            self.content_color_2,
-            self.optiscaler_enabled,
-        )
+    def _on_dock_pos_changed(self, idx: int):
+        pos = self.cmb_dock_pos.currentData()
+        if pos in ("right", "left", "top", "bottom"):
+            self.dock_position = pos
+            self.on_apply(
+                self.bg_color,
+                self.content_color,
+                self.accent_color,
+                self.current_lang,
+                self.dock_mode,
+                self.content_color_2,
+                self.dock_position,
+            )
 
     def _on_accept_clicked(self):
         self.dock_mode = self.chk_dock_mode.isChecked()
-        self.optiscaler_enabled = self.chk_optiscaler_enabled.isChecked()
+        self.dock_position = self.cmb_dock_pos.currentData() or self.dock_position
         self.on_apply(
             self.bg_color,
             self.content_color,
@@ -498,7 +541,7 @@ class ThemeSettingsDialog(QDialog):
             self.current_lang,
             self.dock_mode,
             self.content_color_2,
-            self.optiscaler_enabled,
+            self.dock_position,
         )
         self.accept()
 
@@ -553,7 +596,10 @@ class ThemeSettingsDialog(QDialog):
             self.lbl_lang.setText(tr("lbl_language", self.current_lang))
             self.chk_dock_mode.setText(tr("chk_dock_mode", self.current_lang))
             self.lbl_dock_desc.setText(tr("chk_dock_mode_desc", self.current_lang))
-            self.chk_optiscaler_enabled.setText(tr("chk_optiscaler_enabled", self.current_lang))
+            self.lbl_dock_pos.setText(tr("lbl_dock_pos", self.current_lang))
+            for i in range(self.cmb_dock_pos.count()):
+                code = self.cmb_dock_pos.itemData(i)
+                self.cmb_dock_pos.setItemText(i, tr(f"dock_pos_{code}", self.current_lang))
             self.lbl_bg.setText(tr("lbl_bg_color", self.current_lang))
             self.lbl_ct.setText(tr("lbl_ct_color", self.current_lang))
             if hasattr(self, "lbl_ct2"):
@@ -571,7 +617,7 @@ class ThemeSettingsDialog(QDialog):
                 self.current_lang,
                 self.dock_mode,
                 self.content_color_2,
-                self.optiscaler_enabled,
+                self.dock_position,
             )
 
     def _set_colors(self, bg: str, ct: str, ac: str, ct2: str = ""):
@@ -580,4 +626,4 @@ class ThemeSettingsDialog(QDialog):
         self.content_color_2 = ct2 or lighten_hex(ct, 1.15)
         self.accent_color = ac
         self._update_swatch_buttons()
-        self.on_apply(bg, ct, ac, self.current_lang, self.dock_mode, self.content_color_2, self.optiscaler_enabled)
+        self.on_apply(bg, ct, ac, self.current_lang, self.dock_mode, self.content_color_2, self.dock_position)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LeGO Suite Desktop (v0.430)
+LeGO Suite Desktop (v0.451)
 Aplicación de Modo Escritorio con icono en la bandeja del sistema (System Tray)
 sincronizada en tiempo real con el plugin LeGO Suite de Decky Loader.
 """
@@ -76,6 +76,7 @@ from lego_desktop import (
     APP_VERSION,
     ASSETS_DIR,
     AnimatedFanWidget,
+    FanCurveChart,
     BackendClient,
     CHARGE_LIMIT_STEPS,
     ControllerShortcutThread,
@@ -84,6 +85,7 @@ from lego_desktop import (
     DEFAULT_CONTENT_COLOR,
     DEFAULT_CONTENT_COLOR_2,
     DEFAULT_FAN_VALUES,
+    DockArrowButton,
     DockHandle,
     DualStickRgbWidget,
     FAN_TEMPS,
@@ -121,6 +123,7 @@ from lego_desktop import (
 
 class LeGOSuiteMainWindow(QMainWindow):
     inputplumber_info_ready = pyqtSignal(dict)
+    boot_session_result = pyqtSignal(bool, bool)
     def __init__(self, backend: BackendClient):
         super().__init__()
         self.backend = backend
@@ -143,6 +146,7 @@ class LeGOSuiteMainWindow(QMainWindow):
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.dock_mode_enabled = True
+        self.dock_position = "right"
         self.is_collapsed = False
         self._drag_pos = None
         self._anim = None
@@ -174,6 +178,7 @@ class LeGOSuiteMainWindow(QMainWindow):
         self._controller_thread = ControllerShortcutThread(self)
         self._controller_thread.shortcut_triggered.connect(self.toggle_slide_panel)
         self.inputplumber_info_ready.connect(self._apply_inputplumber_status)
+        self.boot_session_result.connect(self._on_boot_session_applied)
         self._controller_thread.start()
 
 
@@ -268,6 +273,510 @@ class LeGOSuiteMainWindow(QMainWindow):
             self.lbl_hwdb_status.setStyleSheet("color: #ef4444; font-weight: 700; font-size: 11px;")
             self.btn_inject_hwdb.setText(tr("btn_inject_hwdb_clean", self.ui_language))
 
+    def _get_real_username(self) -> str:
+        _, uid, _ = get_real_user_info()
+        try:
+            import pwd
+            return pwd.getpwuid(uid).pw_name
+        except Exception:
+            return os.environ.get("SUDO_USER") or os.environ.get("USER") or "deck"
+
+    def _run_as_real_user(self, args: list[str], capture: bool = False):
+        _, uid, _ = get_real_user_info()
+        env = os.environ.copy()
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+        if os.geteuid() == 0 and uid != 0:
+            uname = self._get_real_username()
+            cmd = ["runuser", "-u", uname, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", *args]
+            return subprocess.run(
+                cmd,
+                capture_output=capture,
+                text=capture,
+                stdout=None if capture else subprocess.DEVNULL,
+                stderr=None if capture else subprocess.DEVNULL,
+                check=False,
+            )
+        return subprocess.run(
+            args,
+            env=env,
+            capture_output=capture,
+            text=capture,
+            stdout=None if capture else subprocess.DEVNULL,
+            stderr=None if capture else subprocess.DEVNULL,
+            check=False,
+        )
+
+    def _run_as_root_script(self, script_body: str) -> bool:
+        try:
+            if os.geteuid() == 0:
+                res = subprocess.run(["bash", "-c", script_body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                return res.returncode == 0
+            res = subprocess.run(["pkexec", "bash", "-c", script_body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            return res.returncode == 0
+        except Exception as e:
+            print(f"[LeGO Suite Desktop] _run_as_root_script error: {e}")
+            return False
+
+    def _get_active_display_manager(self) -> str:
+        try:
+            res = subprocess.run(
+                ["systemctl", "show", "-p", "Id", "--value", "display-manager"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            dm = (res.stdout or "").strip().removesuffix(".service")
+            if dm:
+                return dm
+        except Exception:
+            pass
+        for cand, p in (
+            ("plasmalogin", Path("/etc/plasmalogin.conf.d")),
+            ("sddm", Path("/etc/sddm.conf.d")),
+            ("gdm", Path("/etc/gdm")),
+            ("gdm3", Path("/etc/gdm3")),
+            ("lightdm", Path("/etc/lightdm")),
+        ):
+            if p.exists():
+                return cand
+        return ""
+
+    def _is_gaming_session_name(self, sess_name: str) -> bool:
+        s = sess_name.strip().lower().removesuffix(".desktop")
+        if not s:
+            return False
+        gaming_tokens = ("gamescope", "steamos", "opengamepadui", "ogui", "steam-plus", "gameflow")
+        return any(tok in s for tok in gaming_tokens) or s == "steam"
+
+    def _detect_desktop_session_name(self) -> str:
+        candidates = (
+            "plasma.desktop",
+            "plasmawayland.desktop",
+            "gnome.desktop",
+            "gnome-wayland.desktop",
+            "plasmax11.desktop",
+            "gnome-xorg.desktop",
+            "xfce.desktop",
+            "cinnamon.desktop",
+            "cosmic.desktop",
+        )
+        session_dirs = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
+        for cand in candidates:
+            for d in session_dirs:
+                if (d / cand).exists():
+                    return cand
+        for d in session_dirs:
+            if not d.exists():
+                continue
+            for f in sorted(d.glob("*.desktop")):
+                low = f.name.lower()
+                if not self._is_gaming_session_name(low) and "kodi" not in low:
+                    return f.name
+        return "plasma.desktop"
+
+    def _detect_gamescope_session_name(self) -> str:
+        saved = str(self.settings_cache.get("gamescopeSessionName") or "").strip()
+        session_dirs = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"))
+        if saved:
+            saved_file = saved if saved.endswith(".desktop") else f"{saved}.desktop"
+            if any((d / saved_file).exists() for d in session_dirs):
+                return saved_file
+
+        # Inspect existing display manager base configs to discover the distro's native gamescope session name
+        for conf_dir in (Path("/etc/plasmalogin.conf.d"), Path("/etc/sddm.conf.d")):
+            if conf_dir.exists():
+                for cf in sorted(conf_dir.glob("*.conf")):
+                    if cf.name == "zz-lego-suite-autologin.conf":
+                        continue
+                    try:
+                        for line in cf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                            ls = line.strip()
+                            if ls.startswith("Session="):
+                                val = ls.split("=", 1)[1].strip()
+                                if self._is_gaming_session_name(val):
+                                    return val if (val.endswith(".desktop") or not any((d / f"{val}.desktop").exists() for d in session_dirs)) else val
+                    except Exception:
+                        pass
+
+        candidates = (
+            "gamescope-session.desktop",
+            "gamescope-wayland.desktop",
+            "gamescope-session-steam.desktop",
+            "gamescope-session-plus.desktop",
+            "gamescope-session-ogui-steam.desktop",
+            "opengamepadui.desktop",
+        )
+        for cand in candidates:
+            for d in session_dirs:
+                if (d / cand).exists():
+                    return cand
+        for d in session_dirs:
+            if not d.exists():
+                continue
+            for f in sorted(d.glob("*gamescope*.desktop")):
+                return f.name
+        return "gamescope-session.desktop"
+
+    def _read_effective_sddm_or_plasmalogin_autologin(self, dm_name: str) -> tuple[str, str]:
+        """Return (effective_session, effective_user) in lexicographical config order."""
+        if dm_name == "plasmalogin":
+            base_files = [Path("/etc/plasmalogin.conf")]
+            conf_dir = Path("/etc/plasmalogin.conf.d")
+        else:
+            base_files = [Path("/etc/sddm.conf")]
+            conf_dir = Path("/etc/sddm.conf.d")
+
+        files = [f for f in base_files if f.exists()]
+        if conf_dir.exists():
+            files.extend(sorted(conf_dir.glob("*.conf")))
+
+        eff_session = ""
+        eff_user = ""
+        for f in files:
+            try:
+                in_autologin = False
+                for raw in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    line = raw.strip()
+                    if not line or line.startswith("#") or line.startswith(";"):
+                        continue
+                    if line.startswith("[") and line.endswith("]"):
+                        in_autologin = (line[1:-1].strip().lower() == "autologin")
+                        continue
+                    if in_autologin and "=" in line:
+                        k, v = line.split("=", 1)
+                        k_low = k.strip().lower()
+                        val = v.strip()
+                        if k_low == "session" and val:
+                            eff_session = val
+                        elif k_low == "user" and val:
+                            eff_user = val
+            except Exception:
+                pass
+        return eff_session, eff_user
+
+    def _find_gamescope_autologin_user_units(self) -> list[str]:
+        units = []
+        for sys_dir in (Path("/usr/lib/systemd/user"), Path("/etc/systemd/user")):
+            if not sys_dir.exists():
+                continue
+            for p in sys_dir.glob("*gamescope*autologin*.service"):
+                if p.name not in units:
+                    units.append(p.name)
+        return units
+
+    def _steamosctl_supports_login_mode(self) -> tuple[bool, str]:
+        if not Path("/usr/bin/steamosctl").exists():
+            return False, ""
+        try:
+            res = subprocess.run(
+                ["/usr/bin/steamosctl", "get-default-login-mode"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            out = (res.stdout or "").strip().lower()
+            if res.returncode == 0 and out in ("desktop", "game", "gamescope"):
+                return True, out
+        except Exception:
+            pass
+        return False, ""
+
+    def _is_system_boot_to_desktop(self) -> bool:
+        """Detect across SteamOS, CachyOS, Bazzite, ChimeraOS, Nobara & generic distros if boot target is Desktop."""
+        # 1. ChimeraOS (`chimera-session`)
+        if Path("/usr/bin/chimera-session").exists():
+            try:
+                res = self._run_as_real_user(["/usr/bin/chimera-session"], capture=True)
+                for line in (res.stdout or "").splitlines():
+                    ls = line.strip()
+                    if ls.startswith("*"):
+                        active = ls.lstrip("*").strip().lower()
+                        return "desktop" in active
+            except Exception:
+                pass
+            real_home = get_real_user_home()
+            cs_cfg = real_home / ".config" / "chimera-session"
+            if cs_cfg.exists():
+                try:
+                    return "desktop" in cs_cfg.read_text(encoding="utf-8").strip().lower()
+                except Exception:
+                    pass
+
+        # 2. SteamOS / Bazzite `steamos-manager` SessionManagement1 (`steamosctl`)
+        supported, mode = self._steamosctl_supports_login_mode()
+        if supported:
+            return mode == "desktop"
+
+        # 3. Display Manager inspection (PlasmaLogin, SDDM, GDM, LightDM)
+        dm = self._get_active_display_manager()
+        if dm in ("plasmalogin", "sddm"):
+            eff_sess, _ = self._read_effective_sddm_or_plasmalogin_autologin(dm)
+            if eff_sess:
+                if self._is_gaming_session_name(eff_sess):
+                    return False
+                return True
+
+        elif dm in ("gdm", "gdm3"):
+            uname = self._get_real_username()
+            acct_file = Path("/var/lib/AccountsService/users") / uname
+            if acct_file.exists():
+                try:
+                    sess_val = ""
+                    for line in acct_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        ls = line.strip()
+                        if ls.startswith("Session=") or ls.startswith("XSession="):
+                            v = ls.split("=", 1)[1].strip()
+                            if v:
+                                sess_val = v
+                    if sess_val:
+                        return not self._is_gaming_session_name(sess_val)
+                except Exception:
+                    pass
+
+        elif dm == "lightdm":
+            lightdm_files = [Path("/etc/lightdm/lightdm.conf")]
+            ldm_dir = Path("/etc/lightdm/lightdm.conf.d")
+            if ldm_dir.exists():
+                lightdm_files.extend(sorted(ldm_dir.glob("*.conf")))
+            eff_ldm_sess = ""
+            for lf in lightdm_files:
+                if not lf.exists():
+                    continue
+                try:
+                    for line in lf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        ls = line.strip()
+                        if ls.startswith("autologin-session="):
+                            val = ls.split("=", 1)[1].strip()
+                            if val:
+                                eff_ldm_sess = val
+                except Exception:
+                    pass
+            if eff_ldm_sess:
+                return not self._is_gaming_session_name(eff_ldm_sess)
+
+        # 4. Masked user autologin unit fallback
+        real_home = get_real_user_home()
+        for unit_name in self._find_gamescope_autologin_user_units():
+            mask_link = real_home / ".config" / "systemd" / "user" / unit_name
+            if mask_link.is_symlink() and os.readlink(mask_link) == "/dev/null":
+                return True
+        return False
+
+    def _update_boot_status_badge(self, is_desktop: bool):
+        if not hasattr(self, "lbl_boot_status"):
+            return
+        if is_desktop:
+            self.lbl_boot_status.setText("🖥️  " + tr("boot_status_desktop", self.ui_language))
+            self.lbl_boot_status.setStyleSheet(
+                "color: #34d399; font-weight: 700; font-size: 11px; "
+                "background: rgba(16, 185, 129, 0.14); padding: 2px 8px; border-radius: 5px;"
+            )
+        else:
+            self.lbl_boot_status.setText("🎮  " + tr("boot_status_gamescope", self.ui_language))
+            self.lbl_boot_status.setStyleSheet(
+                "color: #60a5fa; font-weight: 700; font-size: 11px; "
+                "background: rgba(59, 130, 246, 0.14); padding: 2px 8px; border-radius: 5px;"
+            )
+
+    def _save_boot_to_desktop_setting(self, boot_desktop: bool, gamescope_session: str = ""):
+        payload = {"bootToDesktop": bool(boot_desktop)}
+        if gamescope_session:
+            payload["gamescopeSessionName"] = gamescope_session
+        self.settings_cache.update(payload)
+        self.backend.call("save_settings", payload)
+        if not self.backend.rpc_available:
+            try:
+                current = {}
+                if SETTINGS_FILE.exists():
+                    current = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                    if not isinstance(current, dict):
+                        current = {}
+                current.update(payload)
+                SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                tmp = SETTINGS_FILE.with_name(f".{SETTINGS_FILE.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
+                os.replace(tmp, SETTINGS_FILE)
+            except Exception:
+                pass
+        self._mark_saved()
+
+    def _apply_system_boot_session(self, boot_desktop: bool) -> bool:
+        """
+        Apply persistent Desktop boot or default Gamescope boot universally across handheld distros:
+        CachyOS, SteamOS 3, Bazzite (KDE & GNOME), ChimeraOS, Nobara Handheld, HoloISO, and SDDM/GDM/LightDM setups.
+        """
+        try:
+            real_home, uid, gid = get_real_user_info()
+            uname = self._get_real_username()
+            desktop_session = self._detect_desktop_session_name()
+            gamescope_session = self._detect_gamescope_session_name()
+
+            # Preserve the detected native gamescope session file before overriding it
+            dm_now = self._get_active_display_manager()
+            if dm_now in ("plasmalogin", "sddm"):
+                cur_eff_sess, _ = self._read_effective_sddm_or_plasmalogin_autologin(dm_now)
+                if cur_eff_sess and self._is_gaming_session_name(cur_eff_sess):
+                    gamescope_session = cur_eff_sess
+
+            # Step A: Mask / unmask any systemd user gamescope-autologin services (CachyOS & derivatives)
+            autologin_units = self._find_gamescope_autologin_user_units()
+            if autologin_units:
+                user_systemd_dir = real_home / ".config" / "systemd" / "user"
+                for unit_name in autologin_units:
+                    mask_path = user_systemd_dir / unit_name
+                    if boot_desktop:
+                        user_systemd_dir.mkdir(parents=True, exist_ok=True)
+                        if mask_path.exists() or mask_path.is_symlink():
+                            mask_path.unlink()
+                        os.symlink("/dev/null", mask_path)
+                        if os.geteuid() == 0:
+                            try:
+                                os.chown(user_systemd_dir, uid, gid)
+                                os.lchown(mask_path, uid, gid)
+                            except Exception:
+                                pass
+                    else:
+                        if mask_path.is_symlink() and os.readlink(mask_path) == "/dev/null":
+                            mask_path.unlink()
+                self._run_as_real_user(["systemctl", "--user", "daemon-reload"])
+
+            # Step B: ChimeraOS native `chimera-session`
+            if Path("/usr/bin/chimera-session").exists():
+                target_cs = "desktop" if boot_desktop else "steam"
+                res = self._run_as_real_user(["/usr/bin/chimera-session", target_cs])
+                if res.returncode == 0:
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+            # Step C: SteamOS / Bazzite `steamos-manager` (`steamosctl set-default-login-mode`)
+            supported, _ = self._steamosctl_supports_login_mode()
+            if supported:
+                target_mode = "desktop" if boot_desktop else "game"
+                cmd = ["/usr/bin/steamosctl", "set-default-login-mode", target_mode]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode != 0 and os.geteuid() != 0:
+                    res = subprocess.run(["pkexec", *cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode == 0:
+                    if boot_desktop:
+                        subprocess.run(
+                            ["/usr/bin/steamosctl", "set-default-desktop-session", desktop_session],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                        )
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+            # Step D: CachyOS / SteamOS helper `/usr/lib/steamos/steam-set-session` (has passwordless Polkit rule)
+            target_session = desktop_session if boot_desktop else gamescope_session
+            helper = Path("/usr/lib/steamos/steam-set-session")
+            if helper.exists() and dm_now in ("plasmalogin", "sddm"):
+                cmd = [str(helper), target_session] if os.geteuid() == 0 else ["pkexec", str(helper), target_session]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode == 0:
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+            # Step E: Universal Display Manager configuration (SDDM, PlasmaLogin, GDM/AccountsService, LightDM)
+            if dm_now in ("plasmalogin", "sddm"):
+                conf_dir = Path("/etc/plasmalogin.conf.d") if dm_now == "plasmalogin" else Path("/etc/sddm.conf.d")
+                _, eff_user = self._read_effective_sddm_or_plasmalogin_autologin(dm_now)
+                user_line = "" if eff_user else f"User={uname}\\nRelogin=true\\n"
+                target_conf = conf_dir / "zz-steamos-autologin.conf"
+                # Also clean up our own override if any higher zz-* file existed
+                script = (
+                    f"set -e\n"
+                    f"mkdir -p '{conf_dir}'\n"
+                    f"printf '[Autologin]\\n{user_line}Session={target_session}\\n' > '{target_conf}'\n"
+                )
+                if self._run_as_root_script(script):
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+            elif dm_now in ("gdm", "gdm3"):
+                sess_no_ext = target_session.removesuffix(".desktop")
+                acct_path = Path("/var/lib/AccountsService/users") / uname
+                gdm_conf = Path("/etc/gdm/custom.conf") if Path("/etc/gdm").exists() else Path("/etc/gdm3/custom.conf")
+                py_code = (
+                    "import pathlib\n"
+                    f"acct = pathlib.Path({str(acct_path)!r})\n"
+                    "acct.parent.mkdir(parents=True, exist_ok=True)\n"
+                    "lines = acct.read_text(encoding='utf-8').splitlines() if acct.exists() else ['[User]']\n"
+                    "if not any(l.strip().lower() == '[user]' for l in lines): lines.insert(0, '[User]')\n"
+                    "out, has_s, has_xs = [], False, False\n"
+                    "for l in lines:\n"
+                    "    ls = l.strip()\n"
+                    f"    if ls.startswith('Session='): out.append('Session={sess_no_ext}'); has_s = True\n"
+                    f"    elif ls.startswith('XSession='): out.append('XSession={sess_no_ext}'); has_xs = True\n"
+                    "    else: out.append(l)\n"
+                    f"if not has_s: out.append('Session={sess_no_ext}')\n"
+                    f"if not has_xs: out.append('XSession={sess_no_ext}')\n"
+                    "acct.write_text('\\n'.join(out) + '\\n', encoding='utf-8')\n"
+                    f"gdm = pathlib.Path({str(gdm_conf)!r})\n"
+                    "if gdm.parent.exists():\n"
+                    "    glines = gdm.read_text(encoding='utf-8').splitlines() if gdm.exists() else ['[daemon]']\n"
+                    "    if not any(l.strip().lower() == '[daemon]' for l in glines): glines.insert(0, '[daemon]')\n"
+                    "    has_ale = any(l.strip().startswith('AutomaticLoginEnable=') for l in glines)\n"
+                    "    has_alu = any(l.strip().startswith('AutomaticLogin=') for l in glines)\n"
+                    "    if not (has_ale and has_alu):\n"
+                    "        res_g = []\n"
+                    "        for l in glines:\n"
+                    "            res_g.append(l)\n"
+                    "            if l.strip().lower() == '[daemon]':\n"
+                    "                if not has_ale: res_g.append('AutomaticLoginEnable=True')\n"
+                    f"                if not has_alu: res_g.append('AutomaticLogin={uname}')\n"
+                    "        gdm.write_text('\\n'.join(res_g) + '\\n', encoding='utf-8')\n"
+                )
+                cmd = [sys.executable, "-c", py_code] if os.geteuid() == 0 else ["pkexec", sys.executable, "-c", py_code]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode == 0:
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+            elif dm_now == "lightdm":
+                sess_no_ext = target_session.removesuffix(".desktop")
+                ldm_conf = Path("/etc/lightdm/lightdm.conf.d/99-lego-suite-autologin.conf")
+                script = (
+                    f"set -e\n"
+                    f"mkdir -p '{ldm_conf.parent}'\n"
+                    f"printf '[Seat:*]\\nautologin-user={uname}\\nautologin-user-timeout=0\\nautologin-session={sess_no_ext}\\n' > '{ldm_conf}'\n"
+                )
+                if self._run_as_root_script(script):
+                    self._detected_gamescope_session = gamescope_session
+                    return True
+
+        except Exception as e:
+            print(f"[LeGO Suite Desktop] _apply_system_boot_session error: {e}")
+        return False
+
+    def _on_boot_desktop_toggled(self, checked: bool):
+        if self._updating_ui:
+            return
+        if hasattr(self, "chk_boot_desktop"):
+            self.chk_boot_desktop.setEnabled(False)
+
+        def _worker():
+            ok = self._apply_system_boot_session(checked)
+            self.boot_session_result.emit(ok, checked)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_boot_session_applied(self, ok: bool, requested_desktop: bool):
+        if hasattr(self, "chk_boot_desktop"):
+            self.chk_boot_desktop.setEnabled(True)
+        if ok:
+            gs_name = getattr(self, "_detected_gamescope_session", "")
+            self._save_boot_to_desktop_setting(requested_desktop, gs_name)
+            self._update_boot_status_badge(requested_desktop)
+        else:
+            actual = self._is_system_boot_to_desktop()
+            if hasattr(self, "chk_boot_desktop"):
+                self.chk_boot_desktop.blockSignals(True)
+                self.chk_boot_desktop.setChecked(actual)
+                self.chk_boot_desktop.blockSignals(False)
+            self._update_boot_status_badge(actual)
+
     def _on_auto_rotate_toggled(self, checked: bool):
         self._auto_rotate_active = checked
         if checked:
@@ -350,6 +859,8 @@ class LeGOSuiteMainWindow(QMainWindow):
             self.card_remap_title.setText(tr("card_remap", lang))
         if hasattr(self, "card_sensor_title") and self.card_sensor_title:
             self.card_sensor_title.setText(tr("card_sensor", lang))
+        if hasattr(self, "card_boot_title") and self.card_boot_title:
+            self.card_boot_title.setText(tr("card_boot", lang))
 
         if hasattr(self, "lbl_tdp_title"):
             self.lbl_tdp_title.setText(tr("lbl_tdp", lang))
@@ -428,6 +939,13 @@ class LeGOSuiteMainWindow(QMainWindow):
             self.desc_hwdb_lbl.setText(tr("lbl_hwdb_desc", lang))
         if hasattr(self, "lbl_auto_rotate_hint"):
             self.lbl_auto_rotate_hint.setText(tr("lbl_auto_rotate_hint", lang))
+        if hasattr(self, "lbl_boot_status_title"):
+            self.lbl_boot_status_title.setText(tr("lbl_boot_status_title", lang))
+        if hasattr(self, "chk_boot_desktop"):
+            self.chk_boot_desktop.setText(tr("chk_boot_desktop", lang))
+            self._update_boot_status_badge(self.chk_boot_desktop.isChecked())
+        if hasattr(self, "lbl_boot_desc"):
+            self.lbl_boot_desc.setText(tr("lbl_boot_desc", lang))
 
         if hasattr(self, "chk_fan_enabled"):
             self.chk_fan_enabled.setText(tr("chk_fan_enabled", lang))
@@ -519,12 +1037,13 @@ class LeGOSuiteMainWindow(QMainWindow):
         left_box.setSpacing(0)
         left_box.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
-        self.btn_dock = QPushButton("›")
+        self.btn_dock = DockArrowButton()
         self.btn_dock.setProperty("class", "DockBtn")
         self.btn_dock.setFixedSize(56, 36)
         self.btn_dock.setToolTip(tr("btn_dock_collapse", self.ui_language))
         self.btn_dock.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dock.clicked.connect(self.collapse_to_dock)
+        self._update_dock_button()
         left_box.addWidget(self.btn_dock)
         left_box.addSpacing(40)
         header_top_row.addLayout(left_box, 0)
@@ -949,6 +1468,8 @@ class LeGOSuiteMainWindow(QMainWindow):
             grid_fan.addWidget(sl, idx, 1)
             grid_fan.addWidget(lbl_v, idx, 2)
 
+        self.fan_chart = FanCurveChart(self.fan_sliders, on_commit=self._on_fan_curve_commit, accent=self.ui_accent_color)
+        fc_layout.addWidget(self.fan_chart)
         fc_layout.addLayout(grid_fan)
         l_fan.addWidget(self.fan_controls_container)
         custom_vbox.addWidget(card_fan)
@@ -1492,6 +2013,32 @@ class LeGOSuiteMainWindow(QMainWindow):
 
         es = (self.ui_language == "es")
 
+        card_boot, l_boot, self.card_boot_title = self._make_card(tr("card_boot", self.ui_language))
+
+        boot_status_row = QHBoxLayout()
+        self.lbl_boot_status_title = QLabel(tr("lbl_boot_status_title", self.ui_language))
+        self.lbl_boot_status_title.setProperty("class", "RowLabel")
+        self.lbl_boot_status = QLabel("")
+        boot_status_row.addWidget(self.lbl_boot_status_title)
+        boot_status_row.addStretch()
+        boot_status_row.addWidget(self.lbl_boot_status)
+        l_boot.addLayout(boot_status_row)
+
+        is_boot_desktop = self._is_system_boot_to_desktop()
+        self._update_boot_status_badge(is_boot_desktop)
+
+        self.chk_boot_desktop = QCheckBox(tr("chk_boot_desktop", self.ui_language))
+        self.chk_boot_desktop.setChecked(is_boot_desktop)
+        self.chk_boot_desktop.toggled.connect(self._on_boot_desktop_toggled)
+        l_boot.addWidget(self.chk_boot_desktop)
+
+        self.lbl_boot_desc = QLabel(tr("lbl_boot_desc", self.ui_language))
+        self.lbl_boot_desc.setStyleSheet("color: #9ca3af; font-size: 11px;")
+        self.lbl_boot_desc.setWordWrap(True)
+        l_boot.addWidget(self.lbl_boot_desc)
+
+        vbox.addWidget(card_boot)
+
         card_rot, l_rot, self.card_sensor_title = self._make_card(tr("card_sensor", self.ui_language))
 
         status_row = QHBoxLayout()
@@ -1537,7 +2084,7 @@ class LeGOSuiteMainWindow(QMainWindow):
             self._apply_and_save_theme,
             getattr(self, "dock_mode_enabled", True),
             getattr(self, "ui_content_color_2", DEFAULT_CONTENT_COLOR_2),
-            bool(self.settings_cache.get("optiscalerEnabled", True)),
+            getattr(self, "dock_position", "right"),
         )
         dlg.setStyleSheet(build_dynamic_stylesheet(self.ui_bg_color, self.ui_content_color, self.ui_accent_color, getattr(self, "ui_content_color_2", DEFAULT_CONTENT_COLOR_2)))
         dlg.exec()
@@ -1550,14 +2097,19 @@ class LeGOSuiteMainWindow(QMainWindow):
         lang: str = "es",
         dock_mode: bool = True,
         content_color_2: str = "",
-        optiscaler_enabled: bool = True,
+        dock_position: str = None,
     ):
         self.ui_bg_color = bg_color
         self.ui_content_color = content_color
         self.ui_content_color_2 = content_color_2 or _lighten_hex(content_color, 1.15)
         self.ui_accent_color = accent_color
+        if hasattr(self, "fan_chart"):
+            self.fan_chart.set_accent(accent_color)
         self.ui_language = lang
         self.dock_mode_enabled = bool(dock_mode)
+        if dock_position in ("right", "left", "top", "bottom"):
+            self.dock_position = dock_position
+        self._update_dock_button()
         if hasattr(self, "btn_dock"):
             self.btn_dock.setVisible(self.dock_mode_enabled)
         self.setStyleSheet(build_dynamic_stylesheet(bg_color, content_color, accent_color, self.ui_content_color_2))
@@ -1569,15 +2121,14 @@ class LeGOSuiteMainWindow(QMainWindow):
             "accentColor": accent_color,
             "language": lang,
             "dockModeEnabled": self.dock_mode_enabled,
+            "dockPosition": getattr(self, "dock_position", "right"),
             "topRightTouchGesture": self.dock_mode_enabled,
         }
-        self.settings_cache["optiscalerEnabled"] = bool(optiscaler_enabled)
         self.backend.call(
             "save_settings",
             {
                 "language": lang,
                 "desktopTheme": theme_payload,
-                "optiscalerEnabled": bool(optiscaler_enabled),
             },
         )
         if not self.backend.rpc_available:
@@ -1589,13 +2140,13 @@ class LeGOSuiteMainWindow(QMainWindow):
                         current = {}
                 current["language"] = lang
                 current["desktopTheme"] = theme_payload
-                current["optiscalerEnabled"] = bool(optiscaler_enabled)
                 SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
                 tmp = SETTINGS_FILE.with_name(f".{SETTINGS_FILE.name}.{os.getpid()}.tmp")
                 tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
                 os.replace(tmp, SETTINGS_FILE)
             except Exception:
                 pass
+        self._apply_dock_position_now()
         self._update_ui_texts()
         self._mark_saved()
 
@@ -1615,23 +2166,74 @@ class LeGOSuiteMainWindow(QMainWindow):
         except Exception:
             pass
 
+    @staticmethod
+    def _dock_handle_size(side):
+        return (150, 34) if side in ("top", "bottom") else (34, 150)
+
+    def _screen_geo(self):
+        screen = QApplication.primaryScreen() or self.screen()
+        return screen.availableGeometry() if screen else QRect(0, 0, 1138, 711)
+
+    def _dock_rect(self, side):
+        geo = self._screen_geo()
+        w, h = self._dock_handle_size(side)
+        if side == "left":
+            return geo.x(), geo.y() + max(10, (geo.height() - h) // 2), w, h
+        if side == "top":
+            return geo.x() + max(10, (geo.width() - w) // 2), geo.y(), w, h
+        if side == "bottom":
+            return geo.x() + max(10, (geo.width() - w) // 2), geo.y() + geo.height() - h, w, h
+        return geo.x() + geo.width() - w, geo.y() + max(10, (geo.height() - h) // 2), w, h
+
+    def _expanded_rect(self, side):
+        geo = self._screen_geo()
+        panel_w = 490
+        panel_h = min(720, max(520, geo.height() - 20))
+        if side == "left":
+            return geo.x() + 4, geo.y() + 10, panel_w, panel_h
+        if side == "top":
+            x = geo.x() + max(4, (geo.width() - panel_w) // 2)
+            return x, geo.y() + 44, panel_w, panel_h
+        if side == "bottom":
+            x = geo.x() + max(4, (geo.width() - panel_w) // 2)
+            return x, geo.y() + geo.height() - panel_h - 44, panel_w, panel_h
+        return geo.x() + geo.width() - panel_w - 4, geo.y() + 10, panel_w, panel_h
+
+    def _update_dock_button(self):
+        if not hasattr(self, "btn_dock"):
+            return
+        angles = {"right": 180, "left": 0, "top": 90, "bottom": -90}
+        self.btn_dock.set_angle(angles.get(getattr(self, "dock_position", "right"), 180))
+
+    def _apply_dock_position_now(self):
+        side = getattr(self, "dock_position", "right")
+        self._update_dock_button()
+        if hasattr(self, "dock_handle"):
+            self.dock_handle.set_side(side)
+        if not getattr(self, "is_collapsed", False):
+            return
+        dock_x, dock_y, w, h = self._dock_rect(side)
+        self.setGeometry(dock_x, dock_y, w, h)
+        if hasattr(self, "dock_handle"):
+            self.dock_handle.setGeometry(0, 0, w, h)
+        if is_wayland_platform():
+            threading.Thread(
+                target=kwin_configure_window,
+                kwargs={"x": dock_x, "y": dock_y, "w": w, "h": h, "skip_taskbar": True, "keep_above": True},
+                daemon=True,
+            ).start()
+        else:
+            self._set_skip_taskbar(True)
+
     def collapse_to_dock(self):
         if getattr(self, "is_collapsed", False):
             return
         self.is_collapsed = True
 
-        screen = QApplication.primaryScreen() or self.screen()
-        geo = screen.availableGeometry() if screen else QRect(0, 0, 1138, 711)
-        sw = geo.width()
-        sh = geo.height()
-        panel_w = 490
-        panel_h = min(720, max(520, sh - 20))
-
-        handle_w = 54
-        handle_h = 150
+        side = getattr(self, "dock_position", "right")
+        handle_w, handle_h = self._dock_handle_size(side)
+        dock_x, dock_y, _, _ = self._dock_rect(side)
         cur_geom = self.geometry()
-        dock_x = max(0, geo.x() + sw - handle_w)
-        dock_y = geo.y() + max(10, (sh - handle_h) // 2)
 
         if hasattr(self, "_anim_dock") and self._anim_dock:
             self._anim_dock.stop()
@@ -1653,6 +2255,7 @@ class LeGOSuiteMainWindow(QMainWindow):
             if hasattr(self, "window_frame"):
                 self.window_frame.hide()
             if hasattr(self, "dock_handle"):
+                self.dock_handle.set_side(side)
                 self.dock_handle.setGeometry(0, 0, handle_w, handle_h)
                 self.dock_handle.show()
             self.setGeometry(dock_x, dock_y, handle_w, handle_h)
@@ -1675,17 +2278,10 @@ class LeGOSuiteMainWindow(QMainWindow):
             return
         self.is_collapsed = False
 
-        screen = QApplication.primaryScreen() or self.screen()
-        geo = screen.availableGeometry() if screen else QRect(0, 0, 1138, 711)
-        sw = geo.width()
-        sh = geo.height()
-        panel_w = 490
-        panel_h = min(720, max(520, sh - 20))
-        expanded_x = max(0, geo.x() + sw - panel_w - 4)
-        target_y = geo.y() + 10
+        side = getattr(self, "dock_position", "right")
+        expanded_x, target_y, panel_w, panel_h = self._expanded_rect(side)
 
-        handle_w = 36
-        handle_h = 130
+        handle_w, handle_h = self._dock_handle_size(side)
         cur_geom = self.geometry()
 
         if hasattr(self, "_anim_dock") and self._anim_dock:
@@ -2106,7 +2702,11 @@ class LeGOSuiteMainWindow(QMainWindow):
                 new_ac = theme.get("accentColor") or DEFAULT_ACCENT_COLOR
                 new_lang = s.get("language") or theme.get("language") or "es"
                 new_dock = theme.get("dockModeEnabled", theme.get("topRightTouchGesture", True))
+                new_dock_pos = theme.get("dockPosition", getattr(self, "dock_position", "right"))
                 self.dock_mode_enabled = bool(new_dock)
+                if new_dock_pos in ("right", "left", "top", "bottom") and new_dock_pos != getattr(self, "dock_position", "right"):
+                    self.dock_position = new_dock_pos
+                    self._apply_dock_position_now()
                 if hasattr(self, "btn_dock"):
                     self.btn_dock.setVisible(self.dock_mode_enabled)
 
@@ -2235,6 +2835,14 @@ class LeGOSuiteMainWindow(QMainWindow):
             self.stick_preview.setVisible(led_on)
             self.stick_preview.set_rgb_state(led_on, mode, hue, brightness, speed)
 
+            if rgb_ctrl and led_on and not getattr(self, "_rgb_restore_done", False):
+                self._rgb_restore_done = True
+                threading.Thread(
+                    target=self.backend.call,
+                    args=("sync_rgb_settings", "default"),
+                    daemon=True,
+                ).start()
+
             remap_on = bool(s.get("controllerRemappingEnabled", False))
             self.chk_remap_enabled.setChecked(remap_on)
             ctrl_prof = (s.get("controller") or {}).get("default") or {}
@@ -2306,6 +2914,19 @@ class LeGOSuiteMainWindow(QMainWindow):
                     except Exception:
                         pass
                 threading.Thread(target=_restore_ip_standalone, daemon=True).start()
+
+            if hasattr(self, "chk_boot_desktop"):
+                actual_boot_desktop = self._is_system_boot_to_desktop()
+                if "bootToDesktop" in s:
+                    saved_boot_desktop = bool(s.get("bootToDesktop"))
+                    if saved_boot_desktop != actual_boot_desktop and not getattr(self, "_boot_setting_synced_once", False):
+                        self._boot_setting_synced_once = True
+                        threading.Thread(target=self._apply_system_boot_session, args=(saved_boot_desktop,), daemon=True).start()
+                        actual_boot_desktop = saved_boot_desktop
+                self.chk_boot_desktop.blockSignals(True)
+                self.chk_boot_desktop.setChecked(actual_boot_desktop)
+                self.chk_boot_desktop.blockSignals(False)
+                self._update_boot_status_badge(actual_boot_desktop)
 
             charge_disp = c_val if c_enabled else 100
             self.tray.setToolTip(
@@ -2799,7 +3420,7 @@ def ensure_single_instance(show_callback):
                 c.sendall(b"SHOW\n")
         except Exception:
             pass
-        sys.exit(0)
+        os._exit(0)
 
     timer = QTimer()
     timer.setInterval(300)

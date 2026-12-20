@@ -7,8 +7,11 @@ import controller_settings as settings
 def sync_rgb_settings(current_game_id):
     s = settings.get_settings()
 
-    controllers = ['RIGHT']
     rgb_profile = (s.get('rgb') or {}).get(current_game_id) or (s.get('rgb') or {}).get('default') or {}
+
+    controllers = [c for c in ('LEFT', 'RIGHT') if isinstance(rgb_profile.get(c), dict)]
+    if not controllers:
+        controllers = ['RIGHT']
 
     for controller in controllers:
         rgb_light = rgb_profile.get(controller, {})

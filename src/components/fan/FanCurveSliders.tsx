@@ -8,6 +8,7 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { FC, useState } from "react";
+import FanCurveChart from "./FanCurveChart";
 
 const DISABLE_KEY = "legion-go-remapper-disable-fan-curve-limit";
 
@@ -68,6 +69,9 @@ const FanCurveSliders: FC = () => {
           checked={disableLimits}
           onChange={setLimit}
         />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <FanCurveChart curve={activeFanCurve} />
       </PanelSectionRow>
       {sliders}
     </PanelSection>
