@@ -5,6 +5,10 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.451)"
+        required: true
   push:
     branches:
       - "main"
@@ -12,12 +16,17 @@ on:
     tags:
       - "v*.*.*"
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build_plugin:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -55,15 +64,17 @@ jobs:
           path: out/LeGO Suite.zip
 
   build_desktop:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Package desktop app
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${TAG#v}"
           zip -r "LeGO-Suite-Desktop-v${VER}.zip" \
             desktop py_modules bin assets main.py plugin.json \
             -x "*/__pycache__/*" "*.pyc"
@@ -76,13 +87,15 @@ jobs:
 
   release:
     needs: [build_plugin, build_desktop]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -94,10 +107,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${TAG#v}"
           mv "artifacts/LeGO Suite.zip" "artifacts/LeGO-Suite-Plugin-v${VER}.zip"
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --notes-file RELEASE_NOTES.md \
             "artifacts/LeGO-Suite-Plugin-v${VER}.zip" \
             artifacts/LeGO-Suite-Desktop-*.zip
