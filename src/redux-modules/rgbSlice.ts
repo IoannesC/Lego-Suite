@@ -358,7 +358,9 @@ export const saveRgbSettingsMiddleware =
       setPowerLed(action.payload);
     }
 
-    if (mutatingActionTypes.includes(type)) {
+    const isInitialLoading = store.getState()?.ui?.initialLoading;
+
+    if (mutatingActionTypes.includes(type) && !isInitialLoading) {
       debouncedSaveRgbSettings(store);
     }
     if (type === setInitialState.type || type === setCurrentGameId.type) {

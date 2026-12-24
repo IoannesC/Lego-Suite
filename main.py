@@ -130,7 +130,7 @@ class Plugin:
 
       settings['systemLanguage'] = i18n.get_current_language()
       settings['language'] = i18n.get_current_language()
-      settings['pluginVersionNum'] = '0.451'
+      settings['pluginVersionNum'] = '0.453'
 
       try:
         egpu_st = egpu_utils.get_egpu_status()

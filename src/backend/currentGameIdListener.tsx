@@ -7,8 +7,11 @@ let intervalId: undefined | number;
 export const currentGameIdListener = () => {
   intervalId = window.setInterval(() => {
     const {
-      ui: { currentGameId: oldGameId }
+      ui: { currentGameId: oldGameId, initialLoading }
     } = store.getState();
+    if (initialLoading) {
+      return;
+    }
     const currentGameId = extractCurrentGameId();
     if (oldGameId !== currentGameId) {
       store.dispatch(setCurrentGameId(currentGameId));

@@ -242,7 +242,7 @@ export const saveControllerSettingsMiddleware =
     const { type } = action;
     const result = next(action);
 
-    if (mutatingActionTypes.includes(type)) {
+    if (mutatingActionTypes.includes(type) && !store.getState()?.ui?.initialLoading) {
       const {
         controller: {
           controllerProfiles,

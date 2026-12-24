@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LeGO Suite Desktop (v0.451)
+LeGO Suite Desktop (v0.453)
 Aplicación de Modo Escritorio con icono en la bandeja del sistema (System Tray)
 sincronizada en tiempo real con el plugin LeGO Suite de Decky Loader.
 """
@@ -386,7 +386,7 @@ class LeGOSuiteMainWindow(QMainWindow):
         for conf_dir in (Path("/etc/plasmalogin.conf.d"), Path("/etc/sddm.conf.d")):
             if conf_dir.exists():
                 for cf in sorted(conf_dir.glob("*.conf")):
-                    if cf.name == "zz-lego-suite-autologin.conf":
+                    if cf.name in ("zzz-lego-suite-autologin.conf", "zz-lego-suite-autologin.conf"):
                         continue
                     try:
                         for line in cf.read_text(encoding="utf-8", errors="ignore").splitlines():
@@ -417,7 +417,9 @@ class LeGOSuiteMainWindow(QMainWindow):
                 return f.name
         return "gamescope-session.desktop"
 
-    def _read_effective_sddm_or_plasmalogin_autologin(self, dm_name: str) -> tuple[str, str]:
+    def _read_effective_sddm_or_plasmalogin_autologin(
+        self, dm_name: str, exclude_names: tuple[str, ...] = ()
+    ) -> tuple[str, str]:
         """Return (effective_session, effective_user) in lexicographical config order."""
         if dm_name == "plasmalogin":
             base_files = [Path("/etc/plasmalogin.conf")]
@@ -428,7 +430,7 @@ class LeGOSuiteMainWindow(QMainWindow):
 
         files = [f for f in base_files if f.exists()]
         if conf_dir.exists():
-            files.extend(sorted(conf_dir.glob("*.conf")))
+            files.extend(sorted(f for f in conf_dir.glob("*.conf") if f.name not in exclude_names))
 
         eff_session = ""
         eff_user = ""
@@ -681,16 +683,33 @@ class LeGOSuiteMainWindow(QMainWindow):
             # Step E: Universal Display Manager configuration (SDDM, PlasmaLogin, GDM/AccountsService, LightDM)
             if dm_now in ("plasmalogin", "sddm"):
                 conf_dir = Path("/etc/plasmalogin.conf.d") if dm_now == "plasmalogin" else Path("/etc/sddm.conf.d")
-                _, eff_user = self._read_effective_sddm_or_plasmalogin_autologin(dm_now)
-                user_line = "" if eff_user else f"User={uname}\\nRelogin=true\\n"
-                target_conf = conf_dir / "zz-steamos-autologin.conf"
-                # Also clean up our own override if any higher zz-* file existed
-                script = (
-                    f"set -e\n"
-                    f"mkdir -p '{conf_dir}'\n"
-                    f"printf '[Autologin]\\n{user_line}Session={target_session}\\n' > '{target_conf}'\n"
+                own_names = ("zzz-lego-suite-autologin.conf", "zz-lego-suite-autologin.conf")
+                base_sess, eff_user = self._read_effective_sddm_or_plasmalogin_autologin(dm_now, exclude_names=own_names)
+                target_conf = conf_dir / "zzz-lego-suite-autologin.conf"
+                legacy_conf = conf_dir / "zz-lego-suite-autologin.conf"
+                # If returning to Gamescope and the underlying distro base config already sets a gaming session,
+                # simply remove our override file instead of touching any distro-managed config.
+                remove_only = (not boot_desktop) and bool(base_sess) and self._is_gaming_session_name(base_sess)
+                lines_out = ["[Autologin]"]
+                if not eff_user:
+                    lines_out.extend([f"User={uname}", "Relogin=true"])
+                lines_out.append(f"Session={target_session}")
+                conf_content = "\n".join(lines_out) + "\n"
+                py_code = (
+                    "import pathlib\n"
+                    f"conf_dir = pathlib.Path({str(conf_dir)!r})\n"
+                    f"target = pathlib.Path({str(target_conf)!r})\n"
+                    f"legacy = pathlib.Path({str(legacy_conf)!r})\n"
+                    "legacy.unlink(missing_ok=True)\n"
+                    f"if {bool(remove_only)!r}:\n"
+                    "    target.unlink(missing_ok=True)\n"
+                    "else:\n"
+                    "    conf_dir.mkdir(parents=True, exist_ok=True)\n"
+                    f"    target.write_text({conf_content!r}, encoding='utf-8')\n"
                 )
-                if self._run_as_root_script(script):
+                cmd = [sys.executable, "-c", py_code] if os.geteuid() == 0 else ["pkexec", sys.executable, "-c", py_code]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode == 0:
                     self._detected_gamescope_session = gamescope_session
                     return True
 
@@ -700,6 +719,8 @@ class LeGOSuiteMainWindow(QMainWindow):
                 gdm_conf = Path("/etc/gdm/custom.conf") if Path("/etc/gdm").exists() else Path("/etc/gdm3/custom.conf")
                 py_code = (
                     "import pathlib\n"
+                    f"sess = {sess_no_ext!r}\n"
+                    f"uname = {uname!r}\n"
                     f"acct = pathlib.Path({str(acct_path)!r})\n"
                     "acct.parent.mkdir(parents=True, exist_ok=True)\n"
                     "lines = acct.read_text(encoding='utf-8').splitlines() if acct.exists() else ['[User]']\n"
@@ -707,11 +728,11 @@ class LeGOSuiteMainWindow(QMainWindow):
                     "out, has_s, has_xs = [], False, False\n"
                     "for l in lines:\n"
                     "    ls = l.strip()\n"
-                    f"    if ls.startswith('Session='): out.append('Session={sess_no_ext}'); has_s = True\n"
-                    f"    elif ls.startswith('XSession='): out.append('XSession={sess_no_ext}'); has_xs = True\n"
+                    "    if ls.startswith('Session='): out.append(f'Session={sess}'); has_s = True\n"
+                    "    elif ls.startswith('XSession='): out.append(f'XSession={sess}'); has_xs = True\n"
                     "    else: out.append(l)\n"
-                    f"if not has_s: out.append('Session={sess_no_ext}')\n"
-                    f"if not has_xs: out.append('XSession={sess_no_ext}')\n"
+                    "if not has_s: out.append(f'Session={sess}')\n"
+                    "if not has_xs: out.append(f'XSession={sess}')\n"
                     "acct.write_text('\\n'.join(out) + '\\n', encoding='utf-8')\n"
                     f"gdm = pathlib.Path({str(gdm_conf)!r})\n"
                     "if gdm.parent.exists():\n"
@@ -725,7 +746,7 @@ class LeGOSuiteMainWindow(QMainWindow):
                     "            res_g.append(l)\n"
                     "            if l.strip().lower() == '[daemon]':\n"
                     "                if not has_ale: res_g.append('AutomaticLoginEnable=True')\n"
-                    f"                if not has_alu: res_g.append('AutomaticLogin={uname}')\n"
+                    "                if not has_alu: res_g.append(f'AutomaticLogin={uname}')\n"
                     "        gdm.write_text('\\n'.join(res_g) + '\\n', encoding='utf-8')\n"
                 )
                 cmd = [sys.executable, "-c", py_code] if os.geteuid() == 0 else ["pkexec", sys.executable, "-c", py_code]
@@ -737,12 +758,21 @@ class LeGOSuiteMainWindow(QMainWindow):
             elif dm_now == "lightdm":
                 sess_no_ext = target_session.removesuffix(".desktop")
                 ldm_conf = Path("/etc/lightdm/lightdm.conf.d/99-lego-suite-autologin.conf")
-                script = (
-                    f"set -e\n"
-                    f"mkdir -p '{ldm_conf.parent}'\n"
-                    f"printf '[Seat:*]\\nautologin-user={uname}\\nautologin-user-timeout=0\\nautologin-session={sess_no_ext}\\n' > '{ldm_conf}'\n"
+                ldm_content = (
+                    f"[Seat:*]\n"
+                    f"autologin-user={uname}\n"
+                    f"autologin-user-timeout=0\n"
+                    f"autologin-session={sess_no_ext}\n"
                 )
-                if self._run_as_root_script(script):
+                py_code = (
+                    "import pathlib\n"
+                    f"ldm = pathlib.Path({str(ldm_conf)!r})\n"
+                    "ldm.parent.mkdir(parents=True, exist_ok=True)\n"
+                    f"ldm.write_text({ldm_content!r}, encoding='utf-8')\n"
+                )
+                cmd = [sys.executable, "-c", py_code] if os.geteuid() == 0 else ["pkexec", sys.executable, "-c", py_code]
+                res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                if res.returncode == 0:
                     self._detected_gamescope_session = gamescope_session
                     return True
 
@@ -2917,12 +2947,6 @@ class LeGOSuiteMainWindow(QMainWindow):
 
             if hasattr(self, "chk_boot_desktop"):
                 actual_boot_desktop = self._is_system_boot_to_desktop()
-                if "bootToDesktop" in s:
-                    saved_boot_desktop = bool(s.get("bootToDesktop"))
-                    if saved_boot_desktop != actual_boot_desktop and not getattr(self, "_boot_setting_synced_once", False):
-                        self._boot_setting_synced_once = True
-                        threading.Thread(target=self._apply_system_boot_session, args=(saved_boot_desktop,), daemon=True).start()
-                        actual_boot_desktop = saved_boot_desktop
                 self.chk_boot_desktop.blockSignals(True)
                 self.chk_boot_desktop.setChecked(actual_boot_desktop)
                 self.chk_boot_desktop.blockSignals(False)
