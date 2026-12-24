@@ -14,7 +14,7 @@ on:
       - "main"
       - "dev"
     tags:
-      - "v*.*.*"
+      - "v*"
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
