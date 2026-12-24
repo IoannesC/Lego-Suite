@@ -63,7 +63,7 @@ jobs:
           unzip -q "out/LeGO Suite.zip" -d out/pkg
           mv "out/pkg/LeGO Suite"/* out/pkg/
           rmdir "out/pkg/LeGO Suite"
-          cp install.sh requirements.txt uninstall_plugin.sh THIRD_PARTY_LICENSES.md out/pkg/
+          cp install.sh requirements.txt uninstall_plugin.sh out/pkg/
           cp -r assets defaults out/pkg/
           cd out/pkg && zip -qr "../LeGO-Suite-Plugin-v${VER}.zip" . && cd ../..
 
